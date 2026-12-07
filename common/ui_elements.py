@@ -21,6 +21,7 @@ from calc import color as color_kit
 from calc.numbers import normalize_number  # noqa: F401 — используется в других модулях через ui_elements
 
 from common import paths
+from common import theme
 
 # Корень ресурсов (images/, files/) с прямыми слешами — используется и в QSS url().
 BASE_DIR = paths.resource_dir().as_posix()
@@ -75,23 +76,8 @@ class HoverableButton(QtWidgets.QPushButton):
         y = int(y * 1.5)
 
         self.setIconSize(QtCore.QSize(x, y))
-        additional = "padding-top: 7px;" if _type not in ["plus", "minus"] else ""
-        self.setStyleSheet("""
-                 QPushButton {
-            border: 0px;
-             color: rgb(27, 37, 36);
-             """ + additional + """            
-            }
-            QPushButton::pressed {
-            padding-bottom: 0px;
-            padding-right: 0px;
-            }
-            QWidget{
-            padding-bottom: 2px;
-            padding-right: 2px;
-            }
-            QPushButton::menu-indicator { image: none; }
-                """)
+        self.setAccessibleName(tooltip_dict[_type])
+        theme.set_variant(self, "icon")
 
     def enterEvent(self, event):
         self.hover.emit("enterEvent")
@@ -161,71 +147,20 @@ class CustomTextEdit(QtWidgets.QTextEdit):
     def __init__(self, parent, type):
         super(CustomTextEdit, self).__init__(parent=parent)
         if type == "white":
-            self.setStyleSheet("""
-
-           QTextEdit {
-           background: white;
-           border: 0px solid white;
-                      }
-           QTextEdit:focus {
-                 background: white;
-           }
-            QLineEdit:hover{
-        background: white;
-            }
-
-           """)
+            # Поле без рамки на фоне карточки (описание, заметки)
+            theme.set_variant(self, "plain")
         elif type == "comment":
             self.setFixedHeight(49)
-            self.setStyleSheet("""
-                    QTextEdit {
-                    border-bottom: 1px solid #aaa;
-                    border-right: 1px solid #aaa;
-                    border-radius: 2px;
-                    }
-                    QTextEdit:focus {
-                    border-bottom: 1px solid #209fa6;
-                    border-right: 1px solid #209fa6;
-                    }
-                    QLineEdit:hover{
-                    }
-                    """)
-
 
 
 class ColorButton(QtWidgets.QPushButton):
     def __init__(self, parent: QtWidgets.QWidget, color: str):
         super(ColorButton, self).__init__(parent=parent)
-        dict_btn_color = {
-            "blue": "#3f768d",
-        }
+        # Параметр color оставлен для совместимости: вид кнопки задаёт тема (variant="secondary")
         self.setSizeIncrement(QtCore.QSize(0, 0))
         self.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.PointingHandCursor))
-
         self.setObjectName(color)
-        self.setStyleSheet("""
-                QPushButton{{
-                  color: #555;
-                  font-weight: 700;
-                  text-decoration: none;
-                  padding: .3em 1em;
-                  outline: none;
-                  border: 1px solid #ddd;
-                  border-radius: 0px;
-                  transition: 0.3s;
-                  background: #eee;
-                }}
-                
-                QPushButton:hover {{
-                color: #fff;
-          background: {0};
-          border: 1px solid #ddd;
-         }}
-        QPushButton:pressed  {{
-        border: 2px solid {0};
-          }}
-          QPushButton::menu-indicator {{ image: none; }}
-                """.format(dict_btn_color.get(color, "blue")))
+        theme.set_variant(self, "secondary")
 
 
 class CustomCombobox(QtWidgets.QComboBox):
@@ -235,41 +170,6 @@ class CustomCombobox(QtWidgets.QComboBox):
         self.wheelEvent = lambda event: None
         self.setMinimumSize(350, 32)
         self.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.PointingHandCursor))
-        self.setStyleSheet("""
-
-                QComboBox {{
-                  border-bottom: 1px solid #aaa;
-                  border-right: 1px solid #aaa;
-                  border-radius: 2px;
-
-          padding: 2px 5px;
-                }}
-                QComboBox:focus {{
-                     border-bottom: 1px solid #209fa6;
-                     border-right: 1px solid #209fa6;
-                }}
-                 QComboBox:hover{{
-
-                 }}
-                 QComboBox::drop-down {{
-                    subcontrol-origin: padding;
-                    subcontrol-position: top right;
-                    width: 30px;
-                    cursor: pointer;
-                    border-left-width: 0px;
-                    border-left-color: darkgray;
-                    border-left-style: solid; /* just a single line */
-                    border-top-right-radius: 3px; /* same radius as the QComboBox */
-                    border-bottom-right-radius: 3px;
-}}
-QComboBox::down-arrow {{
-    image: url({});
-}}
-QComboBox::down-arrow:on {{ /* shift the arrow when popup is open */
-    top: 1px;
-    left: 1px;
-}}
-                """.format(BASE_DIR.replace("\\","/") + "/images/arrow.png"))
 
     def text(self):
         return self.currentText()
@@ -289,47 +189,16 @@ QComboBox::down-arrow:on {{ /* shift the arrow when popup is open */
 class CustomEntry(QtWidgets.QLineEdit):
     def __init__(self, parent, padding=True):
         super(CustomEntry, self).__init__(parent=parent)
-        padding = "padding-right:30px;" if padding else ""
         self.setMinimumSize(250, 32)
-        self.setStyleSheet("""
-
-        QLineEdit {{
-          border-bottom: 1px solid #aaa;
-           border-right: 1px solid #aaa;
-          border-radius: 2px;
-          padding: 2px 5px;
-           {}
-                   }}
-        QLineEdit:focus {{
-             border-bottom: 1px solid #209fa6;
-             border-right: 1px solid #209fa6;
-        }}
-         QLineEdit:hover{{
-
-         }}
-
-        """.format(padding))
+        if padding:
+            # Место справа под значок/кнопку внутри поля
+            self.setTextMargins(0, 0, 22, 0)
 
 
 class CustomMenu(QtWidgets.QMenu):
     def __init__(self, parent):
         super(CustomMenu, self).__init__(parent)
-        self.setStyleSheet(
-            """
-            QMenu
-            {
-                font: %s;
-                background-color: #f2f2f2;
-            }
-            QMenu::item{
-            background-color: #f2f2f2;
-            }
-            QMenu::item:selected
-            {
-                background-color: #3f768d
-            }
-            """ % qss_pt(12)
-        )
+        # Вид меню задаёт глобальная тема (QMenu в common/theme.py)
 
 
 class MenuButton(HoverableButton):
@@ -377,50 +246,9 @@ QRadioButton::indicator:unchecked {{border-image: url({0});}}
 class CustomListItem(QtWidgets.QListView):
     def __init__(self, parent):
         super(CustomListItem, self).__init__(parent=parent)
-        self.setAlternatingRowColors(True)
         self.setMouseTracking(True)
-        self.setStyleSheet("""
-        QListView {
-        	background-color: white;
-            border: 0px;
-            margin-top: 5px;
-            outline: 0;
-            font: 600 %s "Segoe UI Semibold";
-
-        }
-
-        QListView::item {
-            border: 0px;
-            padding: 6px 10px 6px 10px;
-
-        }
-
-        QListView::item:selected {
-            padding: 6px 10px 6px 20px;
-        	border:none;
-        	color: black;
-        	background:qlineargradient(spread:pad, x1:0.989, y1:0.494, x2:0, y2:0.506, stop:0 rgba(0, 0, 0, 0), stop:0.4375 rgba(255, 224, 58, 20), stop:0.755682 rgba(255, 224, 58, 66), stop:1 rgba(255, 224, 58, 255));
-        }
-        QListView::item:alternate:selected{
-            padding: 6px 10px 6px 20px;
-        	border:none;
-        	color: black;
-        	background:qlineargradient(spread:pad, x1:0.989, y1:0.494, x2:0, y2:0.506, stop:0 rgba(0, 0, 0, 0), stop:0.4375 rgba(255, 224, 58, 20), stop:0.755682 rgba(255, 224, 58, 66), stop:1 rgba(255, 224, 58, 255));
-        }
-        QListView::item:focus{border:none;}
-
-        QListView::item:alternate {
-        	background: #eeedeb;
-
-        }
-
-         /* Mouse County floats on the entry */
-        QListView::item::hover {
-        	background:qlineargradient(spread:pad, x1:0.989, y1:0.494, x2:0, y2:0.506, stop:0 rgba(0, 0, 0, 0), stop:0.4375 rgba(255, 224, 58, 20), stop:0.755682 rgba(255, 224, 58, 66), stop:1 rgba(255, 224, 58, 255));
-
-        }
-
-                """ % qss_pt(10))
+        # Список сайдбара: выбранный пункт — accent-subtle + жёлтая полоса слева (тема)
+        theme.set_role(self, "sidebar-list")
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
 
     def set_list_elements(self, list_strings: List[str]):
@@ -441,12 +269,17 @@ class CustomListItem(QtWidgets.QListView):
 
 class MplCanvas(FigureCanvasQTAgg):
     def __init__(self, parent=None, width=5, height=5, dpi=90):
+        theme.apply_matplotlib_style()
         self.fig = Figure(figsize=(width, height), dpi=dpi)
-        self.fig.set(facecolor='#f9f9f9')
         self.axes = self.fig.add_subplot(111)
-        self.axes.set(facecolor='white')
+        theme.style_figure(self.fig, self.axes)
         self.fig.subplots_adjust(left=0.12, bottom=0.12, right=0.95, top=0.95)
         super(MplCanvas, self).__init__(self.fig)
+        theme.manager().changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, scheme: str):
+        theme.style_figure(self.fig, scheme=scheme)
+        self.draw_idle()
 
     def curve_fit(self, *args):
         popt, _ = curve_fit(*args)
@@ -564,15 +397,12 @@ class ChoiceColor(QtWidgets.QWidget):
         image = QtGui.QPixmap(generate_color("#00000000"))
         self.color_l.setPixmap(image)
         self.color_l.setMaximumSize(QSize(99, 99))
-        self.color_l.setStyleSheet("""
-                QLabel{
-                border: 1px solid #ddd;
-                }
-                """)
+        theme.set_role(self.color_l, "swatch")
         self.verticalLayout_2.addWidget(self.color_l, alignment=QtCore.Qt.AlignmentFlag.AlignCenter)
 
         self.button = ColorButton(self.common_w, color="blue")
         self.button.setText("Сохранить цвет")
+        theme.set_variant(self.button, "primary")
         self.button.clicked.connect(lambda : self.save_color())
         self.verticalLayout_2.addWidget(self.button)
         self.verticalLayout.addWidget(self.common_w)
@@ -691,48 +521,39 @@ def generate_color(argb: str) -> QImage:
     return image
 
 
-# Семейство шрифта интерфейса: Roboto из files/, если загрузился, иначе системный
-# шрифт (Segoe UI в Windows, SF Pro в macOS, шрифт рабочего стола в Linux).
-_UI_FONT_FAMILY = None
-
-# Размеры в generate_font заданы под Windows (96 dpi: 1 pt = 1.33 px). Qt в macOS считает
-# 1 pt = 1 px (72 dpi), поэтому без поправки текст там заметно мельче.
-FONT_SCALE = 96 / 72 if sys.platform == "darwin" else 1.0
+# Размеры в generate_font/qss_pt исторически заданы в пунктах «под Windows» (96 dpi:
+# 1 pt = 4/3 px). Переводим их в логические пиксели — так текст одинаков на Windows и macOS.
+PT_TO_PX = 96 / 72
+FONT_SCALE = PT_TO_PX if sys.platform == "darwin" else 1.0  # устарело, оставлено для совместимости
 
 
 def load_app_fonts() -> str:
-    """Загрузить Roboto из files/ (вызывать после создания QApplication).
+    """Зарегистрировать Roboto и выбрать шрифт интерфейса (вызывать после создания QApplication).
 
-    Возвращает семейство, которое будет использовать generate_font.
+    По умолчанию — системный UI-шрифт (SF Pro / Segoe UI Variable / Segoe UI), Roboto —
+    фолбэк. Возвращает семейство, которое использует generate_font.
     """
-    global _UI_FONT_FAMILY
-    families = set()
-    for name in ("Roboto-Regular.ttf", "Roboto-Medium.ttf"):
-        font_id = QtGui.QFontDatabase.addApplicationFont(paths.resource_path("files", name))
-        if font_id != -1:
-            families.update(QtGui.QFontDatabase.applicationFontFamilies(font_id))
-    if "Roboto" in families:
-        _UI_FONT_FAMILY = "Roboto"
-    else:
-        _UI_FONT_FAMILY = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.GeneralFont).family()
-    return _UI_FONT_FAMILY
+    return theme.load_fonts()
+
+
+def _px(size: float) -> int:
+    return max(1, int(round(size * PT_TO_PX)))
 
 
 def qss_pt(size: float) -> str:
-    """Размер шрифта для QSS с той же поправкой для macOS, что и в generate_font."""
-    return f"{size * FONT_SCALE:g}pt"
+    """Размер шрифта для QSS: «пункты под Windows» → логические пиксели (одинаково на всех ОС)."""
+    return f"{_px(size)}px"
 
 
 def generate_font(size: int, bold=False) -> QFont:
-    family = _UI_FONT_FAMILY
-    if family is None:  # шрифты ещё не загружены — системный шрифт приложения
-        font = QtGui.QFont()
-    else:
-        font = QtGui.QFont(family)
+    """Шрифт интерфейса размером size «пунктов под Windows» (9 → 12 px, 12 → 16 px).
+
+    Для нового кода лучше theme.font("title"/"heading"/"caption"…) — шкала из дизайн-системы.
+    """
+    font = QtGui.QFont(theme.ui_font_family())
     if bold:
-        # Roboto-Medium.ttf — начертание Medium семейства Roboto
-        font.setWeight(QFont.Weight.Medium if family == "Roboto" else QFont.Weight.DemiBold)
-    font.setPointSizeF(size * FONT_SCALE)
+        font.setWeight(QFont.Weight.DemiBold)
+    font.setPixelSize(_px(size))
     return font
 
 
@@ -740,8 +561,8 @@ def scaled_pixmap(path: str, width: int, height: int, widget: QtWidgets.QWidget 
     """Картинка размером width x height логических пикселей, чёткая на HiDPI (Retina) экранах."""
     ratio = widget.devicePixelRatioF() if widget is not None else QtWidgets.QApplication.instance().devicePixelRatio()
     pixmap = QPixmap(path).scaled(int(width * ratio), int(height * ratio),
-                                  aspectRatioMode=Qt.AspectRatioMode.KeepAspectRatio,
-                                  transformMode=Qt.TransformationMode.SmoothTransformation)
+                                  Qt.AspectRatioMode.KeepAspectRatio,
+                                  Qt.TransformationMode.SmoothTransformation)
     pixmap.setDevicePixelRatio(ratio)
     return pixmap
 
@@ -807,11 +628,7 @@ def change_position_window(self, x: int = 0, y: int = 0):
 def set_window_icon(self):
     self.setWindowIcon(QtGui.QIcon(os.path.join(BASE_DIR, 'images/icon.png')))
 
-def fix_tab_bg(tab:QtWidgets.QWidget):
+def fix_tab_bg(tab: QtWidgets.QWidget):
+    """Фон страницы вкладки — surface из темы (role="page")."""
     tab.setObjectName("tab")
-    tab.setStyleSheet("""
-    QWidget#tab{
-      background: #f9f9f9;
-      border: 0px solid black;
-    }
-    """)
+    theme.set_role(tab, "page")

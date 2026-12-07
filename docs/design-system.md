@@ -311,3 +311,32 @@ QToolButton[variant="ghost"]:hover { background: {surface2}; }
 4. Перевести иконки в SVG-набор, удалить `*-on.png`.
 5. Добавить меню, `QKeySequence.StandardKey`, `setWindowModified`, тосты.
 6. Проверить скриптом `docs/ux/tools/capture_screens.py` на профилях 1440×900, 1280×720 @150 %, 2× и в тёмной теме.
+
+## 11. Реализация в Qt
+
+Тема реализована в [`common/theme.py`](../common/theme.py) и подключается в `main.create_application()` одним вызовом `theme.apply_theme(app)`: стиль Fusion, шрифт, `QPalette` и **одна глобальная таблица стилей** на `QApplication`. Локальные `setStyleSheet` с цветами в окнах не нужны и подлежат удалению: виджету задают динамическое свойство, вид описан в глобальном QSS.
+
+**Хелперы** (сами делают re-polish): `theme.set_variant(w, "primary")`, `theme.set_role(w, "card")`, `theme.set_tone(w, "danger")`, `theme.set_state(edit, "error")` / `set_state(edit, None)`, `theme.set_props(w, role="badge", category="Solvents")`. Для `QWidget` с `role` хелпер включает `WA_StyledBackground` (иначе фон не рисуется).
+
+| Свойство | Виджеты | Значения |
+|---|---|---|
+| `variant` | `QPushButton`, `QToolButton` | `secondary` (по умолчанию у `QPushButton`), `primary` (одно на панель), `ghost`, `danger`, `danger-filled` (подтверждение удаления), `icon` (кнопка-иконка 24–32 px, обязателен tooltip), `link`. `QToolButton` без `variant` = `ghost` |
+| `variant` | `QLineEdit`, `QTextEdit`, `QPlainTextEdit` | `plain` — без рамки на фоне `surface` |
+| `role` (контейнер) | `QFrame`/`QWidget` | `window` (bg), `page` (surface — страница вкладки, содержимое прокрутки; замена `fix_tab_bg`), `card`, `panel` (surface-2), `toolbar` (bg + нижняя граница), `sidebar` (bg + правая граница), `banner` (+ `tone`) |
+| `role` (список) | `QListView` | `sidebar-list` — пункт 32 px, выбранный `accent-subtle` + полоса `highlight` 3 px слева |
+| `role` (текст) | `QLabel` | `display`, `title`, `heading`, `label`, `caption`, `mono`, `error` (текст ошибки под полем), `badge` (+ `tone` или `category`), `swatch` (образец цвета) |
+| `tone` | `QLabel`, `banner`, `badge` | `secondary`, `tertiary`, `accent`, `success`, `warning`, `danger`, `info` |
+| `category` | `QLabel[role="badge"]` | ключи `TABLE_DICT`: `Solvents`, `Pigments`, `PigmPast`, `Fillers`, `Films`, `Additives`, `Hardener`, `Producer`, `Unknown` |
+| `state` | `QLineEdit`, `QTextEdit`, `QPlainTextEdit`, `QComboBox`, `QSpinBox`, `QDoubleSpinBox` | `error` — рамка `danger` 2 px |
+
+Без свойств глобальный QSS уже оформляет: поля ввода (32 px, рамка `border-strong`, фокус 2 px `accent`), таблицы и заголовки (`surface-2`, выделение `accent-subtle`), вкладки (подчёркивание `accent`), меню, подсказки, полосы прокрутки, `QGroupBox`, `QProgressBar`.
+
+**Цвета в коде** (делегаты, `QPainter`): `theme.color("accent")` → `QColor`, `theme.tokens()["danger"]` → `"#C0262D"`, `theme.category_colors("Pigments")` → `(фон, текст)`, `theme.is_dark()`. Подписка на смену темы: `theme.manager().changed.connect(slot)` (аргумент `"light"`/`"dark"`) — для всего, что рисуется не через QSS (иконки, графики).
+
+**Шрифты.** Системный UI-шрифт (SF Pro на macOS, Segoe UI Variable/Segoe UI на Windows), Roboto из `files/` — только если система отдаёт обобщённое семейство. Роли типографики в коде — `theme.font("title")` (px от системного базового размера); `ui_elements.generate_font(n)` оставлен для совместимости и переводит «пункты под Windows» в пиксели (9 → 12 px). Семейство в QSS не указывать.
+
+**Тема.** Режим «Системная / Светлая / Тёмная» — меню «Вид → Тема», `theme.set_mode(...)`, хранится в `ui.ini` в папке данных. В режиме «Системная» тема меняется вживую по `QStyleHints.colorSchemeChanged`.
+
+**matplotlib.** `theme.apply_matplotlib_style()` выставляет `rcParams` (фон `surface`, оси `border-strong`, сетка `border`, цикл цветов серий); `theme.style_figure(fig)` перекрашивает уже созданную фигуру. `ui_elements.MplCanvas` делает это сам, в том числе при смене темы (уже нарисованные линии сохраняют свои цвета — перестройте график).
+
+**Не писать в QSS:** `transition`, `cursor`, `box-shadow` (Qt их не поддерживает) и `font-family` в окнах (ломает системный шрифт); курсор — `widget.setCursor(...)`, анимации — `QPropertyAnimation`.
