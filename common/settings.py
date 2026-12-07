@@ -1,3 +1,5 @@
+import logging
+
 from sqlitedict import SqliteDict
 from common.secrets import Secrets
 from common import paths
@@ -43,12 +45,19 @@ def get_suhoi_type():
             suhoi_type = Secrets().decrypt_data(suhoi_type).decode()
         return suhoi_type
 
-def get_config_param(name:str, password=None):
+# Значения, которые хранятся без шифрования (путь к базе задаётся из диалога выбора файла).
+_PLAIN_CONFIG_PARAMS = ("database_path",)
+
+
+def get_config_param(name: str, password=None):
+    """Значение настройки (str) или None. Значения зашифрованы (см. common.secrets);
+    ``password`` нужен только для параметра "password" — проверка пароля при входе:
+    при неверном пароле — ValueError."""
     with _config() as mydict:
         param_value = mydict.get(name, None)
-        if param_value is not None:
-            param_value = Secrets().decrypt_data(param_value, password=password).decode()
+    if param_value is None or name in _PLAIN_CONFIG_PARAMS:
         return param_value
+    return Secrets().decrypt_data(param_value, password=password).decode()
 
 
 def is_user_created() -> bool:
@@ -58,15 +67,40 @@ def is_user_created() -> bool:
 
 
 def update_config_param(param_name, new_value, password=None):
-        with _config() as mydict:
-            new_value = Secrets().encrypt_data(new_value, password=password) if param_name != 'database_path' else new_value
-            check = mydict.get(param_name, None)
-            if check is None:
-                mydict[param_name] = new_value
-            else:
-                mydict.update(((param_name, new_value), ))
-            mydict.commit()
+    """Записать настройку (str); шифруется, кроме путей из _PLAIN_CONFIG_PARAMS."""
+    if param_name not in _PLAIN_CONFIG_PARAMS:
+        new_value = Secrets().encrypt_data(new_value, password=password)
+    with _config() as mydict:
+        mydict[param_name] = new_value
+        mydict.commit()
 
+
+# ----------------------------------------------------- общие параметры интерфейса
+# Несекретные настройки (тема, согласие на статистику, размеры окон…): любые значения,
+# которые можно pickle-сериализовать, без шифрования. Хранятся в том же файле configuration
+# с префиксом, чтобы не пересекаться с зашифрованными параметрами выше.
+_PARAM_PREFIX = "param:"
+
+
+def get_param(name: str, default=None):
+    """Несекретный параметр приложения или ``default``, если он не задан или файл недоступен."""
+    try:
+        with _config() as mydict:
+            return mydict.get(_PARAM_PREFIX + name, default)
+    except Exception:
+        logging.warning("Не удалось прочитать параметр %s", name, exc_info=True)
+        return default
+
+
+def set_param(name: str, value) -> None:
+    """Сохранить несекретный параметр приложения (None — удалить)."""
+    with _config() as mydict:
+        key = _PARAM_PREFIX + name
+        if value is None:
+            mydict.pop(key, None)
+        else:
+            mydict[key] = value
+        mydict.commit()
 
 
 _general = {'Шифр': ("Шифр", 'code', 'Шифр для шифрования названия', 0, 0, {'width': 80, 'anchor': "center"}),
@@ -78,14 +112,14 @@ _general = {'Шифр': ("Шифр", 'code', 'Шифр для шифровани
             'Поставщик': ('Поставщик', 'provider', 'Кто распространяет', 0, 0, None,),
             "Производитель": ("Производитель", 'producer', 'Кто производит', 0, 0, {'width': 150, 'anchor': "center"}),
             'Класс опасности': ('Класс опасности', 'Hazard_class', ['1', '2', '3', '4', 'Нет'], 0, 0, None,),
-            'Ссылка на ТДС': ('Ссылка на ТДС', 'url', 'Ссылка на тдс http://site.ru/tds.pdf', 0, 0, None),
+            'Ссылка на ТДС': ('Ссылка на ТДС', 'url', 'Ссылка на ТДС: https://site.ru/tds.pdf', 0, 0, None),
             'Применение': ('Применение', 'application', '', 0, 0, None),
             'Цвет': ('Цвет', 'colour',
                      ['Белый', 'Черный', 'Серый', 'Желтый', 'Красный', 'Зеленый', 'Синий', 'Фиолетовый', 'Коричневый',
                       'Серебристый', 'Бронзовый'],
                      0, 0, {'width': 100, 'anchor': 'center'}),
             'Плотность раст-ля': (
-            'ρ раст-ля, г/мл', 'density_solvent', '0,89', 1, 1, {'width': 70, 'anchor': "center"}),
+            'ρ раст-ля, г/см³', 'density_solvent', '0,89', 1, 1, {'width': 70, 'anchor': "center"}),
 
             }
 
@@ -100,7 +134,7 @@ SOLVENTS = [_general['Шифр'],
             _general['Валюта'],
             _general['Поставщик'],
             _general["Производитель"],
-            ("ρ, г/мл", 'density', '1,2', 1, 1, {'width': 70, 'anchor': "center"}),
+            ("ρ, г/см³", 'density', '1,2', 1, 1, {'width': 70, 'anchor': "center"}),
             ('Tкип, °C', 'boiling_temp', 'Температура кипения в °C', 0, 0, {'width': 70, 'anchor': "center"}),
             ("σ, мН/м", 'surface_force', 'Поверхностное натяжение', 0, 0, {'width': 70, 'anchor': "center"}),
             ("Летучесть", 'flyable', 'Относительно диэтилового эфира = 1', 0, 0, {'width': 75, 'anchor': "center"}),
@@ -122,8 +156,8 @@ PIGMENTS = [_general['Шифр'],
             _general['Валюта'],
             _general['Поставщик'],
             _general['Производитель'],
-            ('ρ, г/мл', 'density', '1,2', 1, 1, {'width': 70, 'anchor': "center"}),
-            ('Маслоемкость 1 рода г/100г', 'maslo', '12,34', 1, 1, {'width': 110, 'anchor': "center"}),
+            ('ρ, г/см³', 'density', '1,2', 1, 1, {'width': 70, 'anchor': "center"}),
+            ('Маслоемкость 1 рода, г/100г', 'maslo', '12,34', 1, 1, {'width': 110, 'anchor': "center"}),
             ('Интенсивность', 'intensity', 'Разбеливающая/красящая способность', 0, 0,
              {'width': 100, 'anchor': "center"}),
             ('Укрывистость, г/м²', 'hiding', '123,45', 1, 1, {'width': 100, 'anchor': "center"}),
@@ -148,16 +182,16 @@ PIGM_PASTS = [_general['Шифр'],
               _general['Производитель'],
               ('Растворитель', 'solvent', 'Растворитель, используемый в пасте', 0, 0,
                {'width': 100, 'anchor': 'center'}),
-              ('Масс.д.н.в.', 'suhoi', 'Масс доля нелетучих веществ в сотых долях: 0,75', 1, 1,
+              ('Масс.д.н.в.', 'suhoi', 'Массовая доля нелетучих веществ в сотых долях: 0,75', 1, 1,
                {'width': 110, 'anchor': 'center'}),
               ('Масс.д. пигм.', 'suhoi_pigm', 'Массовая доля пигмента и наполнителя в сотых долях: 0,45', 1, 1,
                {'width': 110, 'anchor': 'center'}),
               ('Масс.д. ПО', 'suhoi_film', 'Массовая доля пленкообразователя в сотых долях: 0,3', 1, 1,
                {'width': 110, 'anchor': 'center'}),
               ('Маслоемкость 1 рода, г/100г', 'maslo', '12,34', 1, 1, {'width': 110, 'anchor': 'center'}),
-              ('ρ пасты, г/мл', 'density', '1,6', 1, 1, {'width': 100, 'anchor': 'center'}),
-              ('ρ пигм., г/мл', 'density_pigm', '2,5', 1, 1, {'width': 100, 'anchor': 'center'}),
-              ('ρ сух.ПО, г/мл', 'density_dry', '1,2', 1, 1, {'width': 100, 'anchor': 'center'}),
+              ('ρ пасты, г/см³', 'density', '1,6', 1, 1, {'width': 100, 'anchor': 'center'}),
+              ('ρ пигм., г/см³', 'density_pigm', '2,5', 1, 1, {'width': 100, 'anchor': 'center'}),
+              ('ρ сух.ПО, г/см³', 'density_dry', '1,2', 1, 1, {'width': 100, 'anchor': 'center'}),
               _general['Плотность раст-ля'],
               ('Укрывистость, г/м²', 'hiding', '123,45', 1, 1, {'width': 100, 'anchor': 'center'}),
               ('Размер частиц', 'size', '10нм, 100мкм,  120-200нм', 0, 0, {'width': 110, 'anchor': 'center'}),
@@ -180,8 +214,8 @@ FILLERS = [_general['Шифр'],
            _general['Валюта'],
            _general['Поставщик'],
            _general['Производитель'],
-           ('Маслоемкость 1 рода г/100г', 'maslo', '123,45', 1, 1, {'width': 110, 'anchor': 'center'}),
-           ('ρ, г/мл', 'density', '1,23', 1, 1, {'width': 70, 'anchor': 'center'}),
+           ('Маслоемкость 1 рода, г/100г', 'maslo', '123,45', 1, 1, {'width': 110, 'anchor': 'center'}),
+           ('ρ, г/см³', 'density', '1,23', 1, 1, {'width': 70, 'anchor': 'center'}),
            ('Размер частиц', 'size', '10нм, 100мкм,  120-200нм', 0, 0, {'width': 110, 'anchor': 'center'}),
            ('Термостабильность', 'thermal', '700°C - 3 часа, 500°C - 20 часов', 0, 0,
             {'width': 110, 'anchor': 'center'}),
@@ -205,13 +239,13 @@ FILMS = [_general['Шифр'],
          _general['Производитель'],
          ('Масс. д.н.в.', 'suhoi', 'Массовая доля нелетучих веществ в сотых долях: 0,65', 1, 1,
           {'width': 80, 'anchor': 'center'}),
-         ('ρ р-ра, г/мл', 'density', 'Плотность продукта в форме поставки: 1,01', 1, 1,
+         ('ρ р-ра, г/см³', 'density', 'Плотность продукта в форме поставки: 1,01', 1, 1,
           {'width': 90, 'anchor': 'center'}),
-         ('ρ пленки, г/мл', 'density_dry', 'Плотность сухой пленки: 1,2', 1, 1, {'width': 110, 'anchor': 'center'}),
+         ('ρ пленки, г/см³', 'density_dry', 'Плотность сухой пленки: 1,2', 1, 1, {'width': 110, 'anchor': 'center'}),
          _general['Плотность раст-ля'],
          ('Показатель преломления', 'refractive', '1,2', 0, 0, {'width': 110, 'anchor': 'center'}),
          ('Вязкость', 'viscosity', 'Перечисление различных вязкостей', 0, 0, {'width': 110, 'anchor': 'center'}),
-         ('Блеск', 'glass', 'Высогоглянцевая, высокоматовая, 50 у.е. 60°', 0, 0, {'width': 100, 'anchor': 'center'}),
+         ('Блеск', 'glass', 'Высокоглянцевая, высокоматовая, 50 у.е. 60°', 0, 0, {'width': 100, 'anchor': 'center'}),
          ('Твердость', 'hardness', 'Твердость по маятнику или карандашу', 0, 0, {'width': 100, 'anchor': 'center'}),
          ('σ полим., мН/м', 'surface_force', 'Поверхностное натяжение полимера', 0, 0,
           {'width': 110, 'anchor': 'center'}),
@@ -247,13 +281,13 @@ ADDITIVES = [_general['Шифр'],
              _general['Валюта'],
              _general['Поставщик'],
              _general['Производитель'],
-             ('ρ, г/мл', 'density', 'Плотность компонента в форме поставки: 1,25', 1, 1,
+             ('ρ, г/см³', 'density', 'Плотность компонента в форме поставки: 1,25', 1, 1,
               {'width': 100, 'anchor': 'center'}),
              _general['Плотность раст-ля'],
              ('масс.д.н.в', 'suhoi', 'Массовая доля нелетучих веществ в сотых долях: 0,99', 1, 1,
               {'width': 80, 'anchor': 'center'}),
              _general['Цвет'],
-             ('Дозировка', 'dosage', 'Для сиккатива дополнительно указать мас.д. металла', 0, 1,
+             ('Дозировка', 'dosage', 'Для сиккатива дополнительно указать масс. д. металла', 0, 1,
               {'width': 200, 'anchor': 'center'}),
              _general['Класс опасности'],
              _general['Ссылка на ТДС'],
@@ -273,9 +307,9 @@ HARDENERS = [_general['Шифр'],
              ('Форма поставки', 'form', ['Порошок', 'Вязкая жидкость', 'Низковязкая жидкость'], 0, 0,
               {'width': 150, 'anchor': 'center'}),
              ('масс.д.н.в', 'suhoi', 'Массовая доля нелетучих веществ: 0,95', 1, 1, {'width': 80, 'anchor': 'center'}),
-             ('ρ в форме поставки, г/мл', 'density', 'Плотность в форме поставки: 1,4', 1, 1,
+             ('ρ в форме поставки, г/см³', 'density', 'Плотность в форме поставки: 1,4', 1, 1,
               {'width': 100, 'anchor': 'center'}),
-             ('ρ сух. в-ва, г/мл', 'density_dry', 'Плотность сухого остатка(чистого в-ва): 1,2 ', 1, 1,
+             ('ρ сух. в-ва, г/см³', 'density_dry', 'Плотность сухого остатка (чистого в-ва): 1,2', 1, 1,
               {'width': 100, 'anchor': 'center'}),
              _general['Плотность раст-ля'],
              ('Эквивалентные массы', 'func_groups', 'г/экв для различных условий отверждения', 0, 1,
@@ -293,8 +327,8 @@ HARDENERS = [_general['Шифр'],
              _general['Применение'],
              ]
 
-PROVIDERS = [("Поставщик", "provider", 'Название кампании', 0, 0, {'width': 80, 'anchor': 'center'}),
-             ('Менеджер', 'manager', 'ФИО менеджера дл связи', 0, 0, {'width': 150, 'anchor': 'w'}),
+PROVIDERS = [("Поставщик", "provider", 'Название компании', 0, 0, {'width': 80, 'anchor': 'center'}),
+             ('Менеджер', 'manager', 'ФИО менеджера для связи', 0, 0, {'width': 150, 'anchor': 'w'}),
              ("Телефон", "phone", '+7(987)654-32-10', 0, 0, {'width': 100, 'anchor': 'center'}),
              ("E-Mail", "email", 'example@yandex.ru', 0, 0, {'width': 100, 'anchor': 'center'}),
              ("Сайт", "site", 'http://example.ru', 0, 0, {'width': 80, 'anchor': 'center'}),
@@ -302,7 +336,7 @@ PROVIDERS = [("Поставщик", "provider", 'Название кампани
 
 PASSPORT = [('Название для ПБ', 'name_pb',
              'Если в материале несколько компонентов, которые необходимо указать раздельно в ПБ, разделите названия через ;'),
-            ('ПДК р.з. мг/м3', 'pdk', 'Для нескольких компонентов разделите ;'),
+            ('ПДК р.з., мг/м³', 'pdk', 'Для нескольких компонентов разделите ;'),
             ('№CAS', 'cas', 'Для нескольких компонентов разделите ;'),
             ('№ЕС', 'es', 'Для нескольких компонентов разделите ;'),
             ('H-коды', 'key_n', 'Только цифры кода через запятую: 205, 206, 207 '),
