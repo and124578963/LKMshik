@@ -696,8 +696,8 @@ class Recepture(QtWidgets.QFrame):
         if alfa.upper() != "00":
             # color = "#FF" + color[3:]
             self.color_img = QtWidgets.QLabel(parent=self.nameArea)
-            image = QtGui.QPixmap(generate_color(self.data_model.recepture_color)).scaled(24, 24, aspectRatioMode=Qt.AspectRatioMode.KeepAspectRatio,
-                                                 transformMode=Qt.TransformationMode.SmoothTransformation)
+            image = QtGui.QPixmap(generate_color(self.data_model.recepture_color)).scaled(
+                24, 24, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self.color_img.setPixmap(image)
             self.horizontalLayout_5.addWidget(self.color_img)
             self.color_img.setMaximumSize(24,24)
