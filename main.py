@@ -1,7 +1,6 @@
 import datetime
 import logging
-import os
-import shutil
+import logging.handlers
 import sys
 from typing import List, Optional
 
@@ -9,12 +8,15 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from common import paths
+from common import backup, paths
 
 APP_TITLE = "ЛКМщик"
 
-# Сколько дневных резервных копий хранить в backup/
-BACKUP_KEEP_DAYS = 30
+# Сколько дневных резервных копий хранить в backup/ (см. common.backup)
+BACKUP_KEEP_DAYS = backup.KEEP_DAYS
+# Лог: errors.log + 3 предыдущих по 1 МБ (перезапуск больше не стирает лог падения, C-53)
+LOG_MAX_BYTES = 1024 * 1024
+LOG_BACKUPS = 3
 
 StandardKey = QKeySequence.StandardKey
 
@@ -57,11 +59,10 @@ class MainWindow(QMainWindow):
         self.verticalLayout = QtWidgets.QVBoxLayout(self.centralwidget)
         self.setWindowIcon(QtGui.QIcon(paths.resource_path('images', 'icon.png')))
         self.ui2 = None
+        self.settings_dialog = None
         self._main_actions: List[QAction] = []
 
         self.create_menu_bar()
-
-        # self.set_state("activation") отключена активация
         self.set_state("register")
 
     # ------------------------------------------------------------------ меню
@@ -89,8 +90,8 @@ class MainWindow(QMainWindow):
         self._add(file_menu, "Открыть папку с данными", self.open_data_dir)
         self._add(file_menu, "Создать резервную копию", self.backup_now)
         file_menu.addSeparator()
-        self.settings_action = self._add(file_menu, "Настройки…", self._project_slot("open_settings"),
-                                         StandardKey.Preferences, main_only=True)
+        self.settings_action = self._add(file_menu, "Настройки…", lambda: self.open_app_settings(),
+                                         StandardKey.Preferences)
         self.settings_action.setMenuRole(QAction.MenuRole.PreferencesRole)
         file_menu.addSeparator()
         self._add(file_menu, "Закрыть окно", self.close_active_window, StandardKey.Close)
@@ -129,6 +130,7 @@ class MainWindow(QMainWindow):
             self.theme_actions[mode] = action
         self.theme_actions.get(theme.current_mode(), self.theme_actions["system"]).setChecked(True)
         self.theme_group.triggered.connect(lambda action: self.set_theme_mode(action.data()))
+        theme.manager().modeChanged.connect(self._sync_theme_menu)
         view_menu.addSeparator()
         full = self._add(view_menu, "Полноэкранный режим", self._toggle_full_screen, StandardKey.FullScreen)
         full.setMenuRole(QAction.MenuRole.NoRole)
@@ -177,6 +179,45 @@ class MainWindow(QMainWindow):
         from common import theme
         theme.set_mode(mode)
 
+    def _sync_theme_menu(self, mode: str):
+        """Тему сменили в окне настроек — отметить пункт меню «Вид → Тема»."""
+        action = self.theme_actions.get(mode)
+        if action is not None and not action.isChecked():
+            action.setChecked(True)
+
+    def open_app_settings(self, page: Optional[str] = None):
+        """Окно «Настройки» — одно на приложение; повторный вызов поднимает открытое (C-55).
+
+        ``page`` — раздел (ключ из ``windows.app_settings.PAGES``); None — как было открыто.
+        """
+        if self.settings_dialog is not None:
+            if page is not None:
+                self.settings_dialog.show_page(page)
+            self.settings_dialog.show()
+            self.settings_dialog.raise_()
+            self.settings_dialog.activateWindow()
+            return self.settings_dialog
+        from windows.app_settings import AppSettingsDialog
+        dialog = AppSettingsDialog(self, page=page or "appearance")
+        dialog.dataRestored.connect(self._on_data_restored)
+        # WA_DeleteOnClose: после закрытия объект удаляется, ссылку сбрасывает destroyed
+        dialog.destroyed.connect(self._forget_settings_dialog)
+        self.settings_dialog = dialog
+        dialog.show()
+        return dialog
+
+    def _forget_settings_dialog(self, *_):
+        self.settings_dialog = None
+
+    def _on_data_restored(self):
+        """Из корзины восстановлено — перечитать список проектов, если экран проектов открыт."""
+        reload = getattr(self.ui2, "load_list_projects", None)
+        if callable(reload):
+            try:
+                reload()
+            except Exception:  # noqa: BLE001 — экран проектов обновится при следующем открытии
+                logging.warning("Не удалось обновить список проектов", exc_info=True)
+
     @staticmethod
     def _edit_focused(slot_name):
         widget = QApplication.focusWidget()
@@ -216,11 +257,7 @@ class MainWindow(QMainWindow):
         QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(paths.user_data_dir())))
 
     def show_about(self):
-        from common.settings import get_app_version
-        QtWidgets.QMessageBox.about(
-            self, f"О программе {APP_TITLE}",
-            f"{APP_TITLE} (House of Paint)\nВерсия {get_app_version()}\n\n"
-            f"Данные пользователя:\n{paths.user_data_dir()}")
+        self.open_app_settings("about")
 
     # ------------------------------------------------------------------ закрытие и бэкап
 
@@ -230,16 +267,9 @@ class MainWindow(QMainWindow):
             return
         error = self.make_backup()
         if error is not None:
-            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Warning, APP_TITLE,
-                                        "Не удалось создать резервную копию данных.",
-                                        parent=self)
-            box.setInformativeText(f"{error}\n\nВыйти без резервной копии?")
-            quit_btn = box.addButton("Выйти", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
-            box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
-            box.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Cancel)
-            box.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
-            box.exec()
-            if box.clickedButton() is not quit_btn:
+            from common import dialogs
+            if not dialogs.confirm(self, "Не удалось создать резервную копию данных. Выйти без неё?",
+                                   ok_text="Выйти", destructive=True, informative=error):
                 a0.ignore()
                 return
         a0.accept()
@@ -291,69 +321,17 @@ class MainWindow(QMainWindow):
         return "cancel"
 
     def backup_now(self):
+        from common import dialogs
         error = self.make_backup()
         if error is None:
-            QtWidgets.QMessageBox.information(self, APP_TITLE,
-                                              f"Резервная копия сохранена в папку\n{paths.backup_dir()}")
+            dialogs.info(self, "Резервная копия сохранена.", informative=paths.backup_dir())
         else:
-            QtWidgets.QMessageBox.warning(self, APP_TITLE, f"Не удалось создать резервную копию.\n{error}")
+            dialogs.error(self, "Не удалось создать резервную копию.", details=error)
 
     @staticmethod
     def make_backup(now: Optional[datetime.date] = None) -> Optional[str]:
-        """Дневная копия базы и проектов: backup/reactives_<дата>.db и backup/saves_<дата>/.
-
-        Повторный запуск в тот же день обновляет копию дня (раньше молча пропускался).
-        Копия собирается во временной папке и подменяет старую только целиком.
-        Хранятся последние BACKUP_KEEP_DAYS дней. Возвращает None или текст ошибки.
-        """
-        from common.settings import get_database_path
-        day = (now or datetime.date.today()).isoformat()
-        backup = paths.backup_dir()
-        db_target = os.path.join(backup, f'reactives_{day}.db')
-        saves_target = os.path.join(backup, f'saves_{day}')
-        db_tmp, saves_tmp = db_target + ".tmp", saves_target + ".tmp"
-        try:
-            os.makedirs(backup, exist_ok=True)
-            database = get_database_path()
-            if os.path.exists(database):
-                shutil.copy2(database, db_tmp)
-                os.replace(db_tmp, db_target)
-            if os.path.isdir(paths.saves_dir()):
-                shutil.rmtree(saves_tmp, ignore_errors=True)
-                shutil.copytree(paths.saves_dir(), saves_tmp)
-                if os.path.isdir(saves_target):
-                    shutil.rmtree(saves_target)
-                os.replace(saves_tmp, saves_target)
-        except Exception as error:  # noqa: BLE001 — сообщаем пользователю, а не падаем при выходе
-            logging.error("Ошибка при создании бэкапа", exc_info=True)
-            for leftover in (db_tmp, saves_tmp):
-                if os.path.isdir(leftover):
-                    shutil.rmtree(leftover, ignore_errors=True)
-                elif os.path.exists(leftover):
-                    os.remove(leftover)
-            return str(error)
-        MainWindow._prune_backups(backup)
-        logging.info("Резервная копия за %s сохранена в %s", day, backup)
-        return None
-
-    @staticmethod
-    def _prune_backups(backup: str, keep: int = BACKUP_KEEP_DAYS):
-        """Удалить копии старше последних keep дней (по имени с датой)."""
-        days = set()
-        for name in os.listdir(backup):
-            for prefix, suffix in (("reactives_", ".db"), ("saves_", "")):
-                if name.startswith(prefix) and name.endswith(suffix):
-                    day = name[len(prefix):len(name) - len(suffix) if suffix else None]
-                    if len(day) == 10 and day[4] == "-" and day[7] == "-":
-                        days.add(day)
-        for day in sorted(days)[:-keep] if len(days) > keep else []:
-            try:
-                db = os.path.join(backup, f"reactives_{day}.db")
-                if os.path.exists(db):
-                    os.remove(db)
-                shutil.rmtree(os.path.join(backup, f"saves_{day}"), ignore_errors=True)
-            except OSError:
-                logging.warning("Не удалось удалить старую резервную копию %s", day, exc_info=True)
+        """Дневная копия базы и проектов (см. common.backup). Возвращает None или текст ошибки."""
+        return backup.make_backup(now, keep=BACKUP_KEEP_DAYS)
 
     # ------------------------------------------------------------------ экраны
 
@@ -362,10 +340,6 @@ class MainWindow(QMainWindow):
         from common.ui_elements import delete_chield
 
         delete_chield(self.verticalLayout)
-        # Активация отключена
-        # if state == "activation":
-        #     self.ui = Ui_activation_w()
-        #     self.ui.setupUi(self)
         if state == "main":
             from projects import Projects_Ui
             self.ui2 = Projects_Ui()
@@ -386,17 +360,19 @@ def except_hook(cls, exception, traceback):
 
 
 def prepare_environment():
-    """Папка данных пользователя, лог и рабочая папка. Вызывать до импорта окон."""
+    """Папка данных пользователя и лог. Вызывать до импорта окон.
+
+    Рабочая папка не меняется (C-53): все пути к данным строятся через ``common.paths``.
+    """
     data_dir = paths.ensure_user_data()
-    logging.basicConfig(filename=paths.log_path(), filemode='w', level=logging.INFO,
+    handler = logging.handlers.RotatingFileHandler(paths.log_path(), maxBytes=LOG_MAX_BYTES,
+                                                   backupCount=LOG_BACKUPS, encoding="utf-8")
+    logging.basicConfig(handlers=[handler], level=logging.INFO,
                         format="%(asctime)s;%(levelname)s;%(message)s",
-                        datefmt="%Y-%m-%d %H:%M:%S", encoding="utf-8", force=True)
-    logging.info("Ресурсы: %s; данные: %s", paths.resource_dir(), data_dir)
+                        datefmt="%Y-%m-%d %H:%M:%S", force=True)
+    logging.info("Запуск. Ресурсы: %s; данные: %s", paths.resource_dir(), data_dir)
     if paths.last_migration_source is not None:
         logging.info("Данные старой версии скопированы из %s", paths.last_migration_source)
-    # Совместимость: код, который ещё открывает 'saves/...' относительными путями
-    # (recepture.py), должен попадать в папку данных, а не в cwd ('/' у .app из Finder).
-    os.chdir(data_dir)
     return data_dir
 
 
@@ -413,6 +389,11 @@ def create_application(argv) -> QApplication:
     app.setApplicationDisplayName(APP_TITLE)
     app.setOrganizationName(paths.APP_NAME)
     app.setWindowIcon(QtGui.QIcon(paths.resource_path('images', 'icon.png')))
+
+    # Русский перевод стандартных кнопок и меню Qt («Cancel» → «Отмена» и т. п.)
+    from common import dialogs
+    if not dialogs.install_translations(app):
+        logging.info("Перевод Qt (qtbase_ru) не найден")
 
     # Шрифт (системный UI, фолбэк Roboto), палитра, глобальный QSS, цвета matplotlib
     from common import theme
