@@ -32,6 +32,15 @@ You can check the source code for security and build the .exe file yourself.
 *   python 3.8.*
 *   `pip install -r ./requirements.txt`
 
+## Tests
+Calculation tests don't need PyQt5, Windows or the reagent database:
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest
+```
+Expected values follow the document "Формулы, применяемые в ЛКМщик от 01.06.2025" (formula numbers are referenced in the tests).
+Tests marked `xfail` are known bugs; once a bug is fixed, the test starts passing and the `xfail` mark must be removed.
+
 ## Build Project to .exe
 1.  Run the command:
     ```bash

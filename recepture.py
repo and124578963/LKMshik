@@ -1417,7 +1417,7 @@ class ReceptureDataModel:
             notes = notes[0]
         self.notes = notes
 
-        # self.properies=['Цена','м.д.н.в','СП','ОКП','Масло','Кп','Ср укрыв','Укрыв сух пленки','Филум', 'КОКП', 'Укр мокрой пл', 'плотность']
+        # Порядок как в save(): ['Цена','м.д.н.в','СП','ОКП','Масло','Кп','Ср укрыв','Укрыв сух пленки','Филум', 'КОКП', 'Укр мокрой пл', 'плотность']
         properties = self.data[6]
         self.price = properties[0]
         self.suhoi = properties[1]
@@ -1426,10 +1426,10 @@ class ReceptureDataModel:
         self.oil = properties[4]
         self.const_pigm = properties[5]
         self.hiding_pigm = properties[6]
-        self.hiding_wet = properties[7]
+        self.hiding_dry = properties[7]
         self.philum = properties[8]
         self.kokp = properties[9]
-        self.hiding_dry = properties[10]
+        self.hiding_wet = properties[10]
         self.density = properties[11]
 
         for comp in self.component_list_2:
@@ -2092,8 +2092,8 @@ class ReceptureDataModel:
         if alfa1 == "#00" or alfa2 == "#00":
             return ""
 
-        rgb1 = [r1 / 255, b1 / 255, g1 / 255]
-        rgb2 = [r2 / 255, b2 / 255, g2 / 255]
+        rgb1 = [r1 / 255, g1 / 255, b1 / 255]
+        rgb2 = [r2 / 255, g2 / 255, b2 / 255]
 
         lab1 = color_kit.rgb2lab(rgb1)
         lab2 = color_kit.rgb2lab(rgb2)
@@ -2609,7 +2609,7 @@ class CountAdditiveWindow(QtWidgets.QWidget):
             info = self.additive_obj.dosage
 
             if self.additive_obj.type.lower() == "сиккатив":
-                self.type = "Cиккатив"
+                self.type = "Сиккатив"
                 self.dry_rb.hide()
                 self.all_mass_rb.hide()
                 self.metal_w.show()
@@ -2639,7 +2639,7 @@ class CountAdditiveWindow(QtWidgets.QWidget):
     def count(self):
         if self.type == "Добавка":
             self.count_additive()
-        elif self.type == "Cиккатив":
+        elif self.type == "Сиккатив":
             self.count_sickative()
         else:
             # print(self.type)
@@ -2664,6 +2664,9 @@ class CountAdditiveWindow(QtWidgets.QWidget):
         if metal.strip() in ["", "."]:
             metal = "0"
         metal = Decimal(metal)
+        if metal == 0:
+            InfoWindow("Укажите массовую долю металла в сиккативе, %", cancel_f=False).exec()
+            return
 
         dosage = self.dosage_e.text().replace(",", ".")
         if dosage.strip() in ["", "."]:
@@ -3309,17 +3312,16 @@ class CountReceptureConstant(QtWidgets.QWidget):
             old_mass_films = Decimal(0)
 
             for i in self.recepture.recepture_data.list_of_film_objects:
-                old_mass_films += i.mass
+                old_mass_films += i.mass * i.suhoi  # сухая масса
             for i in self.recepture.recepture_data.list_of_additive_objects:
                 if i.type.lower() == 'пластификатор':
-                    old_mass_films += i.mass
+                    old_mass_films += i.mass * i.suhoi  # сухая масса
 
             for i in self.recepture.recepture_data.list_of_film_objects:
                 list_new_reactives.append(i.name)
                 list_new_category.append('Films')
                 list_films.append(i.name)
-                new_mass_film = i.mass * mass_films / (
-                        old_mass_films * i.suhoi)
+                new_mass_film = i.mass * mass_films / old_mass_films
                 list_new_mass.append(new_mass_film)
                 list_add_mass_film.append(
                     (old_all_mass_pigms * new_mass_film / mass_pigms) - i.mass)
@@ -3329,8 +3331,7 @@ class CountReceptureConstant(QtWidgets.QWidget):
                     list_new_reactives.append(i.name)
                     list_films.append(i.name)
                     list_new_category.append('Additives')
-                    new_mass_film = i.mass * mass_films / (
-                            old_mass_films * i.suhoi)
+                    new_mass_film = i.mass * mass_films / old_mass_films
                     list_new_mass.append(new_mass_film)
                     list_add_mass_film.append(
                         (old_all_mass_pigms * new_mass_film / mass_pigms) - i.mass)
@@ -3453,25 +3454,25 @@ class CountReceptureCombo(CountReceptureConstant):
             list_films = []
 
             # начало расчета пигментов
-            old_all_mass_pigms = Decimal(0)
+            # mass_pigms — масса только пигментов (без наполнителей), как и в укрывистости пигментов,
+            # поэтому нормируем на массу пигментов исходной рецептуры без наполнителей
+            old_mass_pigms = Decimal(0)
             for i in self.recepture.recepture_data.list_of_pigment_objects:
-                old_all_mass_pigms += i.mass
-            for i in self.recepture.recepture_data.list_of_filler_objects:
-                old_all_mass_pigms += i.mass
+                old_mass_pigms += i.mass
             for i in self.recepture.recepture_data.list_of_pigmpast_objects:
-                old_all_mass_pigms += i.mass * i.suhoi_pigm
+                old_mass_pigms += i.mass * i.suhoi_pigm
 
             maslo_pigm = Decimal(0)
             for i in self.recepture.recepture_data.list_of_pigment_objects:
                 list_new_reactives.append(i.name)
                 list_new_category.append('Pigments')
-                list_new_mass.append(i.mass * mass_pigms / old_all_mass_pigms)
-                maslo_pigm += i.mass * i.maslo / old_all_mass_pigms
+                list_new_mass.append(i.mass * mass_pigms / old_mass_pigms)
+                maslo_pigm += i.mass * i.maslo / old_mass_pigms
             for i in self.recepture.recepture_data.list_of_pigmpast_objects:
                 list_new_reactives.append(i.name)
                 list_new_category.append('PigmPast')
-                list_new_mass.append(i.mass * mass_pigms / old_all_mass_pigms)
-                maslo_pigm += i.mass * i.suhoi_pigm * i.maslo / old_all_mass_pigms
+                list_new_mass.append(i.mass * mass_pigms / old_mass_pigms)
+                maslo_pigm += i.mass * i.suhoi_pigm * i.maslo / old_mass_pigms
             # print('Маслоемкость рассчитываемой рецептуры ' + str(maslo_pigm))
             # check_hiding_pigm = hiding_pigm < tarir_hiding_pigm
             # check_maslo_pigm = maslo_pigm < self.tarir_maslo
@@ -3514,24 +3515,22 @@ class CountReceptureCombo(CountReceptureConstant):
 
             old_mass_films = Decimal(0)
             for i in self.recepture.recepture_data.list_of_film_objects:
-                old_mass_films += i.mass
+                old_mass_films += i.mass * i.suhoi  # сухая масса
             for i in self.recepture.recepture_data.list_of_additive_objects:
                 if i.type.lower() == 'пластификатор':
-                    old_mass_films += i.mass
+                    old_mass_films += i.mass * i.suhoi  # сухая масса
 
             for i in self.recepture.recepture_data.list_of_film_objects:
                 list_new_reactives.append(i.name)
                 list_new_category.append('Films')
-                new_mass_film = i.mass * mass_films / (
-                        old_mass_films * i.suhoi)
+                new_mass_film = i.mass * mass_films / old_mass_films
                 list_new_mass.append(new_mass_film)
 
             for i in self.recepture.recepture_data.list_of_additive_objects:
                 if i.type.lower() == 'пластификатор':
                     list_new_reactives.append(i.name)
                     list_new_category.append('Additives')
-                    new_mass_film = i.mass * mass_films / (
-                            old_mass_films * i.suhoi)
+                    new_mass_film = i.mass * mass_films / old_mass_films
                     list_new_mass.append(new_mass_film)
 
             # конец расчета пленок
