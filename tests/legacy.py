@@ -53,6 +53,7 @@ def base_namespace(**overrides) -> dict:
         "Tuple": Tuple,
         "normalize_number": load_normalize_number(),
         "volume_averaged_density": load_function("volume_averaged_density"),
+        "LINSEED_OIL_DENSITY_X100": load_constant("LINSEED_OIL_DENSITY_X100"),
         "Secrets": SimpleNamespace(password="test"),
         "get_suhoi_type": lambda: "1",
     }
@@ -69,6 +70,14 @@ def load_function(name: str):
     """Модульная функция recepture.py без внешних зависимостей (только Decimal)."""
     node = _find(_RECEPTURE.body, ast.FunctionDef, name)
     return _exec(node, {"Decimal": Decimal}, "recepture.py")
+
+
+def load_constant(name: str):
+    """Константа уровня модуля recepture.py (выражение на Decimal)."""
+    for node in _RECEPTURE.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+            return eval(compile(ast.Expression(node.value), "recepture.py", "eval"), {"Decimal": Decimal})
+    raise LookupError(name)
 
 
 def load_class(name: str, namespace: dict):

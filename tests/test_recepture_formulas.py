@@ -144,12 +144,25 @@ def test_oil(enamel):
     assert to_float(enamel.oil) == approx((20 * 20 + 20 * 25) / 40)
 
 
-# (8) КОКП = 100 / (1 + М_см·ρ_пиг / (100·ρ_по)), плотности усреднены через объёмы; Q = ОКП/КОКП
+# (8) КОКП = 100 / (1 + М_см·ρ_пиг / 93,5): 93,5 = 100 × плотность льняного масла,
+# т.к. маслоёмкость измеряется льняным маслом; ρ_пиг усреднена через объёмы. Q = ОКП/КОКП
 def test_kokp(enamel):
     rho_pigm = 40 / (20 / 4.0 + 20 / 2.7)
-    rho_film = 25 / (24 / 1.1 + 1 / 1.05)
-    expected = 100 / (1 + 22.5 * rho_pigm / (100 * rho_film))
+    expected = 100 / (1 + 22.5 * rho_pigm / 93.5)
     assert to_float(enamel.kokp) == approx(expected)
+
+
+def test_kokp_equals_pigment_share_with_absorbed_oil(enamel):
+    """КОКП — объёмная доля пигментов в смеси «пигменты + поглощённое льняное масло»."""
+    v_pigm = 20 / 4.0 + 20 / 2.7
+    v_oil = 40 * 22.5 / 100 / 0.935  # М_см г масла на 100 г пигментов
+    assert to_float(enamel.kokp) == approx(100 * v_pigm / (v_pigm + v_oil))
+
+
+def test_kokp_does_not_depend_on_binder(make_model):
+    alkyd = make_model([("Pigments", "TiO2", 20), ("Films", "Алкид", 50), ("Solvents", "Ксилол", 30)])
+    epoxy = make_model([("Pigments", "TiO2", 20), ("Films", "Эпоксид", 50), ("Solvents", "Ксилол", 30)])
+    assert to_float(alkyd.kokp) == approx(to_float(epoxy.kokp))
 
 
 def test_okp_kokp_ratio(enamel):
@@ -196,7 +209,7 @@ def test_philum_mixture(make_model):
 def test_clear_lacquer_has_zero_pigment_params(make_model, info_messages):
     model = make_model([("Films", "Алкид", 60), ("Solvents", "Ксилол", 40)])
     assert info_messages == []
-    for attr in ("degree_pigm", "okp", "oil", "hiding_pigm", "hiding_dry", "hiding_wet", "philum"):
+    for attr in ("degree_pigm", "okp", "oil", "hiding_pigm", "hiding_dry", "hiding_wet", "philum", "kokp", "okp_kokp"):
         assert to_float(getattr(model, attr)) == 0, attr
 
 

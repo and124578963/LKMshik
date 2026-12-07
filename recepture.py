@@ -32,6 +32,10 @@ from common import color as color_kit
 BASE_DIR = os.path.dirname(__file__)
 
 
+# Плотность льняного масла ×100: маслоёмкость по ISO 787-5 определяется льняным маслом (0,935 г/см³)
+LINSEED_OIL_DENSITY_X100 = Decimal("93.5")
+
+
 def volume_averaged_density(mass_density_pairs) -> Decimal:
     """Средняя плотность смеси при аддитивности объёмов: ρ = Σm / Σ(m/ρ).
 
@@ -2005,61 +2009,23 @@ class ReceptureDataModel:
         self.philum = filum
 
     def all_kokp_maslo_in_objects(self):
-        all_maslo = self.oil
-        filler_and_pigm_mass = Decimal(0)
-        film_mass = Decimal(0)
+        """(8) КОКП = 100 / (1 + М_см·ρ_пиг / 93,5).
 
-        for i in self.list_of_pigment_objects:
-            filler_and_pigm_mass += i.mass
-        for i in self.list_of_filler_objects:
-            filler_and_pigm_mass += i.mass
-        for i in self.list_of_pigmpast_objects:
-            filler_and_pigm_mass += i.mass * i.suhoi_pigm
-
-        for i in self.list_of_film_objects:
-            film_mass += i.mass * i.suhoi
-        for i in self.list_of_hardener_objects:
-            film_mass += i.mass_for_params * i.suhoi
-        for i in self.list_of_pigmpast_objects:
-            film_mass += i.mass * i.suhoi_film
-        for i in self.list_of_additive_objects:
-            if i.type.lower() == 'пластификатор':
-                film_mass += i.mass * i.suhoi
-
-        if film_mass <= 0:
-            self.okp_kokp = Decimal(0)
-            self.kokp = Decimal(0)
-            return
-
-        # (8) Средние плотности пигментной части и сухой плёнки — усреднение через объёмы
+        Маслоёмкость — граммы льняного масла на 100 г пигмента, поэтому объём масла считается
+        по плотности льняного масла (0,935 г/см³), а не связующего рецептуры.
+        """
+        # Средняя плотность пигментов и наполнителей — усреднение через объёмы
         filler_and_pigm_density = volume_averaged_density(
             [(i.mass, i.density) for i in self.list_of_pigment_objects + self.list_of_filler_objects] +
             [(i.mass * i.suhoi_pigm, i.density_pigm) for i in self.list_of_pigmpast_objects]
         )
-        film_density = volume_averaged_density(
-            [(i.mass * i.suhoi, i.density_dry) for i in self.list_of_film_objects] +
-            [(i.mass_for_params * i.suhoi, i.density_dry) for i in self.list_of_hardener_objects] +
-            [(i.mass * i.suhoi_film, i.density_dry) for i in self.list_of_pigmpast_objects] +
-            [(i.mass * i.suhoi, i.density) for i in self.list_of_additive_objects
-             if i.type.lower() == 'пластификатор']
-        )
+        if filler_and_pigm_density == 0:  # нет пигментов и наполнителей — КОКП не определена
+            self.kokp = Decimal(0)
+            self.okp_kokp = Decimal(0)
+            return
 
-        try:
-            kokp = 100 / (1 + ((all_maslo * filler_and_pigm_density) / (100 * film_density)))
-        except Exception as e:
-            logging.error(e, exc_info=True)
-
-            kokp = Decimal(0)
-
-        self.kokp = kokp
-
-        try:
-            okp_kokp = self.okp / self.kokp
-        except Exception as e:
-            logging.error(e, exc_info=True)
-            okp_kokp = Decimal(0)
-
-        self.okp_kokp = okp_kokp * Decimal(100)
+        self.kokp = 100 / (1 + self.oil * filler_and_pigm_density / LINSEED_OIL_DENSITY_X100)
+        self.okp_kokp = self.okp / self.kokp * 100
 
     def count_delta_e_color(self) -> str:
         alfa1 = self.project_color[0:3]
