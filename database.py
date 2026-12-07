@@ -8,6 +8,7 @@ from Crypto.Hash import SHA256  # Для хеширования данных и�
 from Crypto.Hash import MD5
 from Crypto import Random
 
+from common import paths
 from common.secrets import Secrets
 from common.settings import ENCRYPT_REACTIVES, get_database_path
 
@@ -17,7 +18,7 @@ def connect_db_decorator(func):
     def _impl(self, *args):
         try:
             if self.global_check:
-                self.conn = sqlite3.connect("global_reactives.gdb")
+                self.conn = sqlite3.connect(paths.global_database_path())
             else:
                 DATABASE_PATH = get_database_path()
                 self.conn = sqlite3.connect(DATABASE_PATH)
@@ -127,7 +128,7 @@ class DB:
 
     def insert_data_glob(self, group, name_params, id, args ):
         global password
-        self.conn_global = sqlite3.connect("global_reactives.gdb")
+        self.conn_global = sqlite3.connect(paths.global_database_path())
         self.c_global = self.conn_global.cursor()
 
         DATABASE_PATH = get_database_path()
@@ -543,7 +544,7 @@ class DB:
     @connect_db_decorator
     def update_reactives_base(self):
         url = 'http://and124xw.beget.tech/export'
-        urllib.request.urlretrieve(url, 'global_reactives.gdb')
+        urllib.request.urlretrieve(url, paths.global_database_path())
 
         list_old_name = ['reactives_solvents', 'reactives_additives', 'reactives_fillers', 'reactives_films',
                          'reactives_hardeners',

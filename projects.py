@@ -10,6 +10,7 @@ from PyQt5.QtCore import QStringListModel, Qt, QSize, QEvent
 from PyQt5.QtWidgets import QAbstractItemView, QInputDialog, QLineEdit
 from sqlitedict import SqliteDict
 
+from common import paths
 from common.secrets import Secrets
 from common.settings import get_config_param, update_config_param, get_app_version
 from common.ui_elements import HoverableButton, CustomListItem, generate_font, ColorButton, generate_color, ChoiceColor, \
@@ -19,7 +20,7 @@ from component_card import CustomEntry
 from newReactives import DarkBtn_Ui, InfoWindow, MyComponentsUi
 from recepture import ReceptureWindow, ReceptureDataModel
 
-BASE_DIR = os.path.dirname(__file__)
+BASE_DIR = str(paths.resource_dir())
 
 class Projects_Ui(object):
     instance = None
@@ -161,7 +162,7 @@ class Projects_Ui(object):
         self.scrollArea.setWidgetResizable(True)
 
     def load_list_projects(self):
-        self.list_projects = os.listdir('saves/')
+        self.list_projects = paths.list_projects()
         list_projects = list(map(lambda x: 'Тарировочные кривые' if x == "Тарировочные_кривые" else x,
                                  self.list_projects))
         self.listView.set_list_elements(list_projects)
@@ -191,7 +192,7 @@ class Projects_Ui(object):
         password = Secrets.password
         dec_data_params = []
         dec_data_params_value = []
-        with SqliteDict('saves/' + self.selected_project + '/params') as mydict:
+        with SqliteDict(paths.project_params_path(self.selected_project)) as mydict:
             enc_data_params = mydict['params']
             enc_data_params_value = mydict['params_value']
             if self.selected_project not in ['Тарировочные_кривые', 'Примеры']:
@@ -204,8 +205,7 @@ class Projects_Ui(object):
 
         self.goal_name_params_of_project = dec_data_params
         self.goal_value_params_of_project = dec_data_params_value
-        self.list_iteration_names = os.listdir('saves/' + self.selected_project + '/')
-        self.list_iteration_names.remove('params')
+        self.list_iteration_names = paths.list_iterations(self.selected_project)
         self.list_iteration_names = self.list_iteration_names or []
 
 
@@ -240,7 +240,7 @@ class Projects_Ui(object):
         name = self.selected_project
         if name != 'Тарировочные_кривые':
             if InfoWindow(f"Вы уверены, что хотите удалить проект:\n{name}?").exec():
-                shutil.rmtree(os.path.join('saves', name), ignore_errors=True)
+                shutil.rmtree(paths.saves_path(name), ignore_errors=True)
                 self.load_list_projects()
                 self.label_name_project.setText("")
                 self.edit_btn.hide()
@@ -265,12 +265,11 @@ class Projects_Ui(object):
                                           "")
         if ok and name:
             name = name.strip()
-            iters = os.listdir('saves/' + self.selected_project)
-            iters.remove('params')
+            iters = paths.list_iterations(self.selected_project)
             iters = iters or []
 
             if name not in iters and name != '':
-                with SqliteDict('saves/' + self.selected_project + '/' + name) as mydict:
+                with SqliteDict(paths.saves_path(self.selected_project, name)) as mydict:
                     mydict.commit()
 
                 Projects_Ui.instance.load_data_project()
@@ -444,7 +443,7 @@ class Iteration(QtWidgets.QWidget):
         lo.addItem(get_h_spacer())
 
     def get_list_recepture_names(self):
-        with SqliteDict('saves/' + self.project + '/' + self.name) as mydict:
+        with SqliteDict(paths.saves_path(self.project, self.name)) as mydict:
             self.iter_data = dict(mydict)
         sorted_list_key = list(self.iter_data.keys())
         sorted_list_key.sort()
@@ -480,7 +479,7 @@ class Iteration(QtWidgets.QWidget):
 
     def del_iter(self):
         if InfoWindow(f"Вы хотете удалить итерацию: \n{self.name}?").exec():
-            os.remove('saves/' + self.project + '/' + self.name)
+            os.remove(paths.saves_path(self.project, self.name))
 
         Projects_Ui.instance.load_data_project()
 
@@ -643,7 +642,7 @@ class Iteration(QtWidgets.QWidget):
         Iteration.set_drop_false()
 
     def save_position(self, project, iter, name, position):
-        with SqliteDict('saves/' + project + '/' + iter) as mydict:
+        with SqliteDict(paths.saves_path(project, iter)) as mydict:
             list_param = mydict[name]
             if len(list_param) > 9:
                 list_param[9]["position"] = position
@@ -1119,9 +1118,9 @@ class AddProjectWindow(QtWidgets.QWidget):
         password = Secrets.password
         name_project, data_params, data_params_value, description = self.collect_data()
 
-        projects = os.listdir('saves/')
+        projects = paths.list_projects()
         if name_project not in projects and name_project != "":
-            os.mkdir('saves/' + name_project)
+            os.mkdir(paths.saves_path(name_project))
             enc_data_params = []
             enc_data_params_value = []
             if name_project not in ['Тарировочные_кривые', 'Тарировочные кривые', 'Примеры']:
@@ -1133,7 +1132,7 @@ class AddProjectWindow(QtWidgets.QWidget):
                 enc_data_params = data_params
                 enc_data_params_value = data_params_value
 
-            with SqliteDict('saves/' + name_project + '/params') as mydict:
+            with SqliteDict(paths.project_params_path(name_project)) as mydict:
                 mydict['params'] = enc_data_params
                 mydict['params_value'] = enc_data_params_value
                 mydict['description'] = description
@@ -1172,7 +1171,7 @@ class EditProjectWindow(AddProjectWindow):
         self.name_lineEdit.setText(self.project_name)
         dec_data_params = []
         dec_data_params_value = []
-        with SqliteDict('saves/' + self.project_name + '/params') as mydict:
+        with SqliteDict(paths.project_params_path(self.project_name)) as mydict:
             enc_data_params = mydict['params']
             enc_data_params_value = mydict['params_value']
             description = mydict.get('description', None)
@@ -1199,10 +1198,10 @@ class EditProjectWindow(AddProjectWindow):
         name_project = self.project_name
         edited_name_project, data_params, data_params_value, description = self.collect_data()
 
-        projects = os.listdir('saves/')
+        projects = paths.list_projects()
         if name_project != edited_name_project:
             if edited_name_project not in projects:
-                os.rename('saves/' + name_project, 'saves/' + edited_name_project)
+                os.rename(paths.saves_path(name_project), paths.saves_path(edited_name_project))
                 enc_data_params = []
                 enc_data_params_value = []
                 if edited_name_project not in ['Тарировочные_кривые', 'Примеры']:
@@ -1214,7 +1213,7 @@ class EditProjectWindow(AddProjectWindow):
                     enc_data_params = data_params
                     enc_data_params_value = data_params_value
 
-                with SqliteDict('saves/' + edited_name_project + '/params') as mydict:
+                with SqliteDict(paths.project_params_path(edited_name_project)) as mydict:
                     mydict['params'] = enc_data_params
                     mydict['params_value'] = enc_data_params_value
                     mydict['description'] = description
@@ -1232,7 +1231,7 @@ class EditProjectWindow(AddProjectWindow):
                 enc_data_params = data_params
                 enc_data_params_value = data_params_value
 
-            with SqliteDict('saves/' + edited_name_project + '/params') as mydict:
+            with SqliteDict(paths.project_params_path(edited_name_project)) as mydict:
                 mydict['params'] = enc_data_params
                 mydict['params_value'] = enc_data_params_value
                 mydict['description'] = description
@@ -1573,16 +1572,15 @@ class SearchReceptureByComponent(QtWidgets.QWidget):
     def search(self):
         name = self.name_e.text()
 
-        list_projects = os.listdir('saves/')
+        list_projects = paths.list_projects()
 
         list_result = []
         list_projects_result = set()
         for project in list_projects:
-            list_iteration_names = os.listdir('saves/' + project + '/')
-            list_iteration_names.remove('params')
+            list_iteration_names = paths.list_iterations(project)
             list_iteration_names = list_iteration_names or []
             for iter in list_iteration_names:
-                with SqliteDict('saves/' + project + '/' + iter) as mydict:
+                with SqliteDict(paths.saves_path(project, iter)) as mydict:
                     list_rec_name = list(dict(mydict).keys())
                 for recepture in list_rec_name:
                     data_model = ReceptureDataModel(project, iter, recepture)

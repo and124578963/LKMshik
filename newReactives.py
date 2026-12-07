@@ -5,14 +5,23 @@ from PyQt5.QtCore import QSize, Qt, QAbstractTableModel, QSortFilterProxyModel
 from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import QWidget, QDialog, QFileDialog
 
-from common.ui_elements import generate_color, generate_font, set_window_icon, create_w_lo, fix_tab_bg
+from common import paths
+from common.ui_elements import generate_color, generate_font, qss_pt, set_window_icon, create_w_lo, fix_tab_bg
 from component_card import ComponentCard, EditComponentCard
-from common.settings import TABLE_DICT, get_category, PASSPORT, update_config_param
+from common.settings import TABLE_DICT, get_category, PASSPORT, update_config_param, get_database_path
 from database import DB
 import pandas as pd
 import random
 
-BASE_DIR = os.path.dirname(__file__)
+BASE_DIR = str(paths.resource_dir())
+
+def choose_database_file(parent=None) -> str:
+    """Нативный диалог выбора существующего хранилища компонентов (*.db)."""
+    start_dir = os.path.dirname(get_database_path())
+    file_name, _ = QFileDialog.getOpenFileName(parent, "Хранилище компонентов", start_dir,
+                                               "Хранилище компонентов (*.db);;Все файлы (*)")
+    return file_name
+
 
 class MyComponentsUi(QWidget):
     _instance = False  # Keep instance reference
@@ -180,7 +189,7 @@ class MyComponentsUi(QWidget):
         _translate = QtCore.QCoreApplication.translate
         MainWindow.setWindowTitle(_translate("MainWindow", "ЛКМщик - Мои компоненты"))
 
-        self.del_btn.setShortcut(_translate("MainWindow", "Del"))
+        self.del_btn.setShortcut(QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Delete))
 
     def select_category(self, category: str):
         self.selected_category = category
@@ -198,16 +207,11 @@ class MyComponentsUi(QWidget):
             self.data = self.db.load_reactives(category, columns)
         except Exception:
             text = "Неверное хранилище. \nВыберите в настройках другое хранилище компонентов." \
-                   "\nПо умолчанию: reactives.db в папке с программой."
+                   f"\nПо умолчанию: {paths.default_database_path()}"
             if InfoWindow(text, cancel_f=False).exec():
-                dialog = QFileDialog()
-                dialog.setNameFilter("Хранилище компонентов (*.db)")
-                dialog.setFileMode(QFileDialog.fileMode(dialog).AnyFile)
-                dialog.setViewMode(QFileDialog.viewMode(dialog).Detail)
-
-                if dialog.exec():
-                    fileNames = dialog.selectedFiles()[0]
-                    update_config_param("database_path", fileNames)
+                file_name = choose_database_file(self)
+                if file_name:
+                    update_config_param("database_path", file_name)
             return
 
         if category != 'Producer':
@@ -482,10 +486,7 @@ class CategoryButton(QtWidgets.QPushButton):
     def __init__(self, parent, text):
         super(CategoryButton, self).__init__(parent=parent)
         self.setEnabled(True)
-        font = QtGui.QFont()
-        font.setFamily("Segoe UI")
-        font.setPointSize(16)
-        self.setFont(font)
+        self.setFont(generate_font(16))
         self.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.PointingHandCursor))
         # self.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
         # self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
@@ -701,7 +702,7 @@ class InfoWindow(QDialog):
         self.horizontalLayout.addWidget(self.label_2)
         self.label = QtWidgets.QLabel(parent=self.widget)
         self.label.setStyleSheet("QLabel{\n"
-                                 "    font: 12pt \"Segoe UI Variable Display\";\n"
+                                 f"    font: {qss_pt(12)} \"Segoe UI Variable Display\";\n"
                                  "}")
         self.label.setScaledContents(False)
         self.label.setText(text)
@@ -800,13 +801,13 @@ class SettingsWindow(QWidget):
 
     def import_f(self):
         self.params_f()
-        text = "Для загрузки вашей базы добавьте данные в файл import.xlsx" \
+        text = f"Для загрузки вашей базы добавьте данные в файл\n{paths.import_xlsx_path()}" \
                "\nЗначения в выделенных столбцах должны быть конкретными числовыми значениями" \
                "\n(не диапазоны). Названия и шифры (при использовании) не должны повторяться."
         
         if InfoWindow(text).exec():
 
-            xl = pd.ExcelFile('import.xlsx')
+            xl = pd.ExcelFile(paths.import_xlsx_path())
             list_groups = ['Solvents', 'Pigments', 'PigmPast', 'Fillers', 'Films', 'Additives', 'Hardener', 'Producer']
             list_params = [self.params_solvent, self.params_pigments, self.params_pigmpasts, self.params_fillers,
                            self.params_films, self.params_additives, self.params_hardener, self.params_provider]
@@ -901,15 +902,9 @@ class SettingsWindow(QWidget):
 
 
     def select_db(self):
-        dialog = QFileDialog(self)
-        dialog.setNameFilter("Хранилище компонентов (*.db)")
-        dialog.setFileMode(QFileDialog.AnyFile)
-        dialog.setViewMode(QFileDialog.Detail)
-
-        if dialog.exec():
-            fileNames = dialog.selectedFiles()[0]
-            print(fileNames)
-            update_config_param("database_path", fileNames)
+        file_name = choose_database_file(self)
+        if file_name:
+            update_config_param("database_path", file_name)
             self.destroy()
 
 

@@ -3,8 +3,9 @@ from unittest.mock import patch
 
 import pytest
 
+from common import paths
 from tests.conftest import to_float
-from tests.test_recepture_formulas import ENAMEL
+from tests.test_recipe import ENAMEL
 
 
 class FakeSqliteDict(dict):
@@ -30,7 +31,7 @@ class FakeSqliteDict(dict):
 @pytest.fixture
 def sqlite():
     FakeSqliteDict.storage = {}
-    FakeSqliteDict("saves/Примеры/params").update(params=[], params_value=[])
+    FakeSqliteDict(paths.project_params_path("Примеры")).update(params=[], params_value=[])
     return FakeSqliteDict
 
 
@@ -76,12 +77,12 @@ def test_delta_e_passes_rgb_in_order(make_model):
     ((0, 0, 1), (32.30, 79.19, -107.86)),
 ])
 def test_rgb2lab(rgb, lab):
-    from common.color import rgb2lab
+    from calc.color import rgb2lab
     assert rgb2lab(rgb) == pytest.approx(lab, abs=0.02)
 
 
 def test_delta_e_value(make_model):
-    from common import color
+    from calc import color
     model = make_model([], count=False)
     model.project_color = "#ffff0000"
     model.recepture_color = "#ff0000ff"
@@ -93,10 +94,27 @@ def test_delta_e_value(make_model):
 
 @pytest.mark.parametrize("rgb", [(1, 1, 1), (0, 0, 0), (1, 0, 0), (0.2, 0.5, 0.8), (0.9, 0.1, 0.6)])
 def test_lab2rgb_round_trip(rgb):
-    from common.color import lab2rgb, rgb2lab
+    from calc.color import lab2rgb, rgb2lab
     assert lab2rgb(rgb2lab(rgb)) == pytest.approx(rgb, abs=1e-4)
 
 
 def test_lab2rgb_clips_out_of_gamut():
-    from common.color import lab2rgb
+    from calc.color import lab2rgb
     assert all(0 <= c <= 1 for c in lab2rgb((50, 127, -128)))
+
+
+def test_model_maps_calc_properties(make_model):
+    """Модель кладёт результаты calc в старые атрибуты (suhoi, volume_suhoi, ...)."""
+    from tests.test_recipe import EPOXY
+    model = make_model(EPOXY[:-1], rows_2=EPOXY[-1:])
+    assert to_float(model.suhoi) == pytest.approx(100 * (37.5 + 20 + 0.4 + 8) / 100)
+    assert to_float(model.degree_pigm) == pytest.approx(round(20 / (37.5 + 8), 2))
+    assert to_float(model.volume_suhoi) > 0
+
+
+def test_model_reports_calc_errors(make_model):
+    messages = []
+    model = make_model([("TiO2", 20), ("Пигмент без данных", 5), ("Алкид", 75)], count=False)
+    model.on_calc_error = messages.append
+    model.all_count()
+    assert messages and "плотности" in messages[0]

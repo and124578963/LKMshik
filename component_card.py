@@ -6,12 +6,13 @@ from PyQt5.QtCore import QRegularExpression
 from PyQt5.QtGui import QColor, QIcon, QRegularExpressionValidator
 from PyQt5.QtWidgets import QWidget, QGridLayout, QFileDialog, QColorDialog
 
+from common import paths
 from common.ui_elements import generate_color, CustomEntry, CustomCombobox, ColorButton, set_window_icon, create_w_lo, \
     change_position_window, CustomTextEdit, fix_tab_bg
 from database import DB
 from common.settings import TABLE_DICT, get_category, get_lables, get_columns, get_desc
 
-BASE_DIR = os.path.dirname(__file__)
+BASE_DIR = str(paths.resource_dir())
 
 class ComponentCard(QWidget):
     def __init__(self, parent_window, category, btn_save_name='Сохранить', global_check=False):
@@ -421,13 +422,9 @@ class ComponentCard(QWidget):
         if to_disable_phone: self.horizontalLayout_widget_buttons.removeWidget(self.phone_label)
 
     def open_file_dialog(self, goal_entry: QtWidgets.QLineEdit):
-        dialog = QFileDialog(self)
-        dialog.setFileMode(QFileDialog.AnyFile)
-        dialog.setViewMode(QFileDialog.Detail)
-
-        if dialog.exec():
-            fileNames = dialog.selectedFiles()
-            goal_entry.setText(fileNames[0])
+        file_name, _ = QFileDialog.getOpenFileName(self, "Выбор файла")
+        if file_name:
+            goal_entry.setText(file_name)
 
     def check_tds_param(self):
         text = self.tds_entry.text()

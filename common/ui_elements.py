@@ -17,9 +17,13 @@ matplotlib.use('QtAgg')
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from scipy.optimize import curve_fit
-from common import color as color_kit
+from calc import color as color_kit
+from calc.numbers import normalize_number  # noqa: F401 — используется в других модулях через ui_elements
 
-BASE_DIR = os.path.dirname(__file__).rstrip("common").replace("\\", "/")
+from common import paths
+
+# Корень ресурсов (images/, files/) с прямыми слешами — используется и в QSS url().
+BASE_DIR = paths.resource_dir().as_posix()
 
 class HoverableButton(QtWidgets.QPushButton):
     hover = QtCore.pyqtSignal(str)
@@ -118,11 +122,8 @@ class DragHoverableButton(QtWidgets.QLabel):
         x = int(x * 1.5)
         y = int(y * 1.5)
 
-        self.pixmap = QPixmap(os.path.join(BASE_DIR, "images/swap_icon.png")).scaled(x, y, aspectRatioMode=Qt.AspectRatioMode.KeepAspectRatio,
-                                                 transformMode=Qt.TransformationMode.SmoothTransformation)
-        self.pixmap_on = QPixmap(os.path.join(BASE_DIR, "images/swap_icon-on.png")).scaled(x,y,
-                                                                       aspectRatioMode=Qt.AspectRatioMode.KeepAspectRatio,
-                                                                       transformMode=Qt.TransformationMode.SmoothTransformation)
+        self.pixmap = scaled_pixmap(os.path.join(BASE_DIR, "images/swap_icon.png"), x, y, self)
+        self.pixmap_on = scaled_pixmap(os.path.join(BASE_DIR, "images/swap_icon-on.png"), x, y, self)
 
         self.setPixmap(self.pixmap)
 
@@ -317,7 +318,7 @@ class CustomMenu(QtWidgets.QMenu):
             """
             QMenu
             {
-                font: 12pt;
+                font: %s;
                 background-color: #f2f2f2;
             }
             QMenu::item{
@@ -327,7 +328,7 @@ class CustomMenu(QtWidgets.QMenu):
             {
                 background-color: #3f768d
             }
-            """
+            """ % qss_pt(12)
         )
 
 
@@ -384,7 +385,7 @@ class CustomListItem(QtWidgets.QListView):
             border: 0px;
             margin-top: 5px;
             outline: 0;
-            font: 600 10pt "Segoe UI Semibold";
+            font: 600 %s "Segoe UI Semibold";
 
         }
 
@@ -419,7 +420,7 @@ class CustomListItem(QtWidgets.QListView):
 
         }
 
-                """)
+                """ % qss_pt(10))
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
 
     def set_list_elements(self, list_strings: List[str]):
@@ -690,14 +691,59 @@ def generate_color(argb: str) -> QImage:
     return image
 
 
-def generate_font(size: int, bold=False) -> QFont:
-    if bold:
-        font = QtGui.QFont("Roboto-Medium")
-    else:
-        font = QtGui.QFont("Roboto-Regular")
+# Семейство шрифта интерфейса: Roboto из files/, если загрузился, иначе системный
+# шрифт (Segoe UI в Windows, SF Pro в macOS, шрифт рабочего стола в Linux).
+_UI_FONT_FAMILY = None
 
-    font.setPointSize(size)
+# Размеры в generate_font заданы под Windows (96 dpi: 1 pt = 1.33 px). Qt в macOS считает
+# 1 pt = 1 px (72 dpi), поэтому без поправки текст там заметно мельче.
+FONT_SCALE = 96 / 72 if sys.platform == "darwin" else 1.0
+
+
+def load_app_fonts() -> str:
+    """Загрузить Roboto из files/ (вызывать после создания QApplication).
+
+    Возвращает семейство, которое будет использовать generate_font.
+    """
+    global _UI_FONT_FAMILY
+    families = set()
+    for name in ("Roboto-Regular.ttf", "Roboto-Medium.ttf"):
+        font_id = QtGui.QFontDatabase.addApplicationFont(paths.resource_path("files", name))
+        if font_id != -1:
+            families.update(QtGui.QFontDatabase.applicationFontFamilies(font_id))
+    if "Roboto" in families:
+        _UI_FONT_FAMILY = "Roboto"
+    else:
+        _UI_FONT_FAMILY = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.GeneralFont).family()
+    return _UI_FONT_FAMILY
+
+
+def qss_pt(size: float) -> str:
+    """Размер шрифта для QSS с той же поправкой для macOS, что и в generate_font."""
+    return f"{size * FONT_SCALE:g}pt"
+
+
+def generate_font(size: int, bold=False) -> QFont:
+    family = _UI_FONT_FAMILY
+    if family is None:  # шрифты ещё не загружены — системный шрифт приложения
+        font = QtGui.QFont()
+    else:
+        font = QtGui.QFont(family)
+    if bold:
+        # Roboto-Medium.ttf — начертание Medium семейства Roboto
+        font.setWeight(QFont.Weight.Medium if family == "Roboto" else QFont.Weight.DemiBold)
+    font.setPointSizeF(size * FONT_SCALE)
     return font
+
+
+def scaled_pixmap(path: str, width: int, height: int, widget: QtWidgets.QWidget = None) -> QPixmap:
+    """Картинка размером width x height логических пикселей, чёткая на HiDPI (Retina) экранах."""
+    ratio = widget.devicePixelRatioF() if widget is not None else QtWidgets.QApplication.instance().devicePixelRatio()
+    pixmap = QPixmap(path).scaled(int(width * ratio), int(height * ratio),
+                                  aspectRatioMode=Qt.AspectRatioMode.KeepAspectRatio,
+                                  transformMode=Qt.TransformationMode.SmoothTransformation)
+    pixmap.setDevicePixelRatio(ratio)
+    return pixmap
 
 
 def delete_chield(loyout):
@@ -725,15 +771,6 @@ def insert_w_lo(idex: int, parent_w: QtWidgets.QWidget, parent_lo: QtWidgets.QBo
     lo.setContentsMargins(0, 0, 0, 0)
     parent_lo.insertWidget(idex, w)
     return w, lo
-
-
-def normalize_number(number: Decimal) -> str:
-    normalized = number.normalize()
-    sign, digit, exponent = normalized.as_tuple()
-    normalized = normalized if exponent <= 0 else normalized.quantize(1)
-    normalized = normalized.quantize(Decimal("1.00"), "ROUND_HALF_EVEN")
-    normalized = str(normalized).replace(".", ",")
-    return normalized
 
 
 def get_numeric_validator(minus=False):

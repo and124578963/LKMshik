@@ -1,25 +1,29 @@
-# import logging
-# logging.basicConfig(filename='errors.log', filemode='w', level=logging.ERROR, format="%(asctime)s;%(levelname)s;%(message)s",
-#                     datefmt="%Y-%m-%d %H:%M:%S")
-#
 from sqlitedict import SqliteDict
 from common.secrets import Secrets
-import os.path
+from common import paths
+import os
 
 ENCRYPT_REACTIVES = 0
 
-if not os.path.isfile('./configuration'):
-    with SqliteDict('./configuration') as mydict:
-        mydict.commit()
+
+def _config() -> SqliteDict:
+    """Открыть файл настроек в папке данных пользователя (создаётся при первом обращении,
+    а не при импорте модуля)."""
+    path = paths.config_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return SqliteDict(path)
+
 
 def get_app_version():
     return "2.1 от 07.03.2025"
 
 def get_database_path():
+    """Абсолютный путь к базе реактивов. Относительный путь из настроек
+    (по умолчанию 'reactives.db') считается от папки данных пользователя."""
     global DATABASE_PATH
-    with SqliteDict('./configuration') as mydict:
+    with _config() as mydict:
         key = "database_path"
-        database_path = mydict.get(key, "reactives.db")
+        database_path = paths.resolve_database_path(mydict.get(key, None))
         # if database_path is None:
         #     database_path = "reactives.db"
         # else:
@@ -30,7 +34,7 @@ def get_database_path():
 
 
 def get_suhoi_type():
-    with SqliteDict('./configuration') as mydict:
+    with _config() as mydict:
         key = "suhoi_type"
         suhoi_type = mydict.get(key, None)
         if suhoi_type is None:
@@ -40,15 +44,21 @@ def get_suhoi_type():
         return suhoi_type
 
 def get_config_param(name:str, password=None):
-    with SqliteDict('./configuration') as mydict:
+    with _config() as mydict:
         param_value = mydict.get(name, None)
         if param_value is not None:
             param_value = Secrets().decrypt_data(param_value, password=password).decode()
         return param_value
 
 
+def is_user_created() -> bool:
+    """Пользователь уже зарегистрирован (задан пароль)."""
+    with _config() as mydict:
+        return bool(mydict.get("password", False))
+
+
 def update_config_param(param_name, new_value, password=None):
-        with SqliteDict("./configuration") as mydict:
+        with _config() as mydict:
             new_value = Secrets().encrypt_data(new_value, password=password) if param_name != 'database_path' else new_value
             check = mydict.get(param_name, None)
             if check is None:

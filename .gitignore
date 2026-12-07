@@ -15,3 +15,9 @@
 .venv/
 .pytest_cache/
 __pycache__/
+.venv-build/
+
+# UI-прототипы
+prototypes/*/.venv/
+prototypes/*/build/
+prototypes/*/dist/

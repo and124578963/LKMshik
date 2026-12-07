@@ -6,10 +6,9 @@ from urllib.request import urlopen
 
 import requests
 from PyQt5 import QtCore, QtGui, QtWidgets
-from sqlitedict import SqliteDict
 
 from common.secrets import Secrets
-from common.settings import update_config_param, get_config_param
+from common.settings import update_config_param, get_config_param, is_user_created
 from common.ui_elements import generate_font, create_w_lo, CustomEntry, get_v_spacer
 from newReactives import DarkBtn_Ui
 
@@ -212,8 +211,7 @@ class Ui_register_w(object):
 
     @staticmethod
     def check_created():
-        with SqliteDict('configuration') as mydict:
-            return mydict.get("password", False)
+        return is_user_created()
 
 
 class Ui_entry_w(object):

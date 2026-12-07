@@ -1,10 +1,8 @@
 import logging
 import os
-import shutil
 import traceback
 from collections import Counter
 from decimal import Decimal
-from functools import reduce
 from textwrap import wrap
 
 import docx
@@ -15,38 +13,25 @@ from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtWidgets import QCompleter, QFileDialog
 from sqlitedict import SqliteDict
 
-from common.secrets import Secrets
 from common.ui_elements import HoverableButton, MenuButton, ColorButton, CustomMenu, CustomRadioBtn, generate_color, \
     CustomListItem, generate_font, MplCanvas, delete_chield, create_w_lo, normalize_number, get_numeric_validator, \
     insert_w_lo, get_h_spacer, get_v_spacer, change_position_window, ChoiceColor, set_window_icon, CustomTextEdit, \
     fix_tab_bg
 from component_card import CustomEntry, CustomCombobox
 from database import DB
-from typing import List, Tuple
-import xml.etree.ElementTree as ET
-import requests
+from typing import List
 from newReactives import InfoWindow, DarkBtn_Ui
+from common import paths
 from common.settings import get_suhoi_type, update_config_param
-from common import color as color_kit
+from calc import tools
+from calc.components import Component, Film, Filler, Pigment
+from calc.numbers import to_decimal
+from calc.recipe import SolidsMode
+from component_loader import load_component
+from recipe_model import ReceptureDataModel  # noqa: F401 — импортируется из recepture в projects.py
 
-BASE_DIR = os.path.dirname(__file__)
+BASE_DIR = str(paths.resource_dir())
 
-
-# Плотность льняного масла ×100: маслоёмкость по ISO 787-5 определяется льняным маслом (0,935 г/см³)
-LINSEED_OIL_DENSITY_X100 = Decimal("93.5")
-
-
-def volume_averaged_density(mass_density_pairs) -> Decimal:
-    """Средняя плотность смеси при аддитивности объёмов: ρ = Σm / Σ(m/ρ).
-
-    mass_density_pairs — пары (масса, плотность). Компоненты с нулевой массой пропускаются.
-    Для пустой смеси возвращает 0.
-    """
-    pairs = [(m, rho) for m, rho in mass_density_pairs if m != 0]
-    total_mass = sum((m for m, _ in pairs), Decimal(0))
-    if total_mass == 0:
-        return Decimal(0)
-    return total_mass / sum((m / rho for m, rho in pairs), Decimal(0))
 
 class ReceptureWindow(QtWidgets.QWidget):
 
@@ -60,6 +45,8 @@ class ReceptureWindow(QtWidgets.QWidget):
         self.saved_f = True
         self.recepture_data = ReceptureDataModel(project_name, iter_name, name)
         self.recepture_data.load_data()
+        self.recepture_data.on_calc_error = lambda text: InfoWindow(text, cancel_f=False).exec()
+        self.refresh_calc_settings()
         self.settings_window = None
         self.additive_window = None
         self.hardener_window = None
@@ -603,6 +590,7 @@ class ReceptureWindow(QtWidgets.QWidget):
                 self.save_as_window.show()
 
         else:
+            self.refresh_calc_settings()
             self.recepture_data.save()
             self.saved_f = True
             self.setWindowTitle(f"{self.project} - {self.iter} - {self.name}")
@@ -612,6 +600,7 @@ class ReceptureWindow(QtWidgets.QWidget):
         self.name_recepture.setText(new_name)
         self.iter = iter
         self.name = new_name
+        self.refresh_calc_settings()
         self.recepture_data.save(save_as=(iter, new_name))
         self.saved_f = True
         self.setWindowTitle(f"{self.project} - {self.iter} - {self.name}")
@@ -641,9 +630,14 @@ class ReceptureWindow(QtWidgets.QWidget):
         self.amount_all_value.setText(mass)
         self.saved_f = False
 
+    def refresh_calc_settings(self):
+        """Режим расчёта м.д.н.в. — общая настройка программы, может меняться в окне настроек."""
+        self.recepture_data.solids_mode = SolidsMode(int(get_suhoi_type()))
+
     def count_all(self):
         self.collect_rows_data()
         self.count_mass(collected=True)
+        self.refresh_calc_settings()
         self.recepture_data.all_count()
         data = self.recepture_data
         list_update_lable_value = (
@@ -829,23 +823,16 @@ class ReceptureWindow(QtWidgets.QWidget):
     def open_count_recepture_const(self):
         if self.count_recepture_constant is None:
             self.collect_rows_data()
-            self.recepture_data.create_category_objs()
-            self.recepture_data.count_mass()
-            self.recepture_data.all_mass_for_suhoi_f()
-            self.recepture_data.all_suhoi_in_objects()
-            self.recepture_data.all_oil_in_objects()
+            self.refresh_calc_settings()
+            self.recepture_data.all_count(notify=False)
             self.count_recepture_constant = CountReceptureConstant(self)
             self.count_recepture_constant.show()
 
     def open_count_recepture_comb(self):
         if self.count_recepture_combo is None:
             self.collect_rows_data()
-            self.recepture_data.create_category_objs()
-            self.recepture_data.count_mass()
-            self.recepture_data.all_mass_for_suhoi_f()
-            self.recepture_data.all_suhoi_in_objects()
-            self.recepture_data.all_oil_in_objects()
-            self.recepture_data.all_hiding_in_objects()
+            self.refresh_calc_settings()
+            self.recepture_data.all_count(notify=False)
             self.count_recepture_combo = CountReceptureCombo(self)
             self.count_recepture_combo.show()
 
@@ -867,6 +854,18 @@ class ReceptureWindow(QtWidgets.QWidget):
         delta_e = self.recepture_data.count_delta_e_color()
         self.delta_e_color_l.setText(f"ΔЕ: {delta_e}")
         self.set_unsaved()
+
+
+# Категория компонента в базе → иконка строки рецептуры
+_CATEGORY_ICONS = {
+    "Solvents": "images/solvent.png",
+    "Pigments": "images/pigment.png",
+    "Fillers": "images/filler.png",
+    "Films": "images/film.png",
+    "Additives": "images/additive.png",
+    "PigmPast": "images/pigm_past.png",
+    "Hardener": "images/hardener.png",
+}
 
 
 class ComponentRow(QtWidgets.QFrame):
@@ -1002,41 +1001,13 @@ class ComponentRow(QtWidgets.QFrame):
         self.unsave_callback()
         text = ""
         tooltip = ""
-        if len(self.db.check_group_reactives("Solvents", name)) == 1:
-            self.category_obj = Solvents(name, "0")
-            self.category = "Solvents"
-            icon_path = "images/solvent.png"
-            tooltip = self.category_obj.to_string()
-        elif len(self.db.check_group_reactives("Pigments", name)) == 1:
-            self.category_obj = Pigments(name, "0")
-            self.category = "Pigments"
-            icon_path = "images/pigment.png"
-            tooltip = self.category_obj.to_string()
-        elif len(self.db.check_group_reactives("Fillers", name)) == 1:
-            self.category_obj = Fillers(name, "0")
-            self.category = "Fillers"
-            icon_path = "images/filler.png"
-            tooltip = self.category_obj.to_string()
-        elif len(self.db.check_group_reactives("Films", name)) == 1:
-            self.category_obj = Films(name, "0")
-            self.category = "Films"
-            icon_path = "images/film.png"
-            tooltip = self.category_obj.to_string()
-        elif len(self.db.check_group_reactives("Additives", name)) == 1:
-            self.category_obj = Additives(name, "0")
-            self.category = "Additives"
-            icon_path = "images/additive.png"
-            tooltip = self.category_obj.to_string()
-        elif len(self.db.check_group_reactives("PigmPast", name)) == 1:
-            self.category_obj = Pigmpasts(name, "0")
-            self.category = "PigmPast"
-            icon_path = "images/pigm_past.png"
-            tooltip = self.category_obj.to_string()
-        elif len(self.db.check_group_reactives("Hardener", name)) == 1:
-            self.category_obj = Hardeners(name, "0")
-            self.category = "Hardener"
-            icon_path = "images/hardener.png"
-            tooltip = self.category_obj.to_string()
+        for category, icon in _CATEGORY_ICONS.items():
+            if len(self.db.check_group_reactives(category, name)) == 1:
+                self.category_obj = load_component(category, name)
+                self.category = category
+                icon_path = icon
+                tooltip = self.category_obj.describe() if self.category_obj is not None else ""
+                break
         else:
             self.category = ""
             icon_path = ""
@@ -1301,769 +1272,6 @@ class ExperimentRow:
         return self.name, self.needed, self.value.text(), state
 
 
-class ReceptureDataModel:
-    def __init__(self, project, iteration, name):
-        self.project = project
-        self.iteration = iteration
-        self.name = name
-
-        self.not_encoded_projects = ['Тарировочные_кривые', 'Тарировочные кривые', 'Примеры']
-
-        self.project_params = []
-        self.project_params_value = []
-        self.project_color = "#00ffffff"
-        self.recepture_color = "#00ffffff"
-        self.password = Secrets.password
-
-        self.component_list = [("", "") for _ in range(7)]
-        self.list_comments = ["$None" for _ in range(7)]
-        self.category_list = ["" for _ in range(7)]
-
-        self.component_list_2 = [("", "") for _ in range(3)]
-        self.list_comments_2 = ["$None" for _ in range(3)]
-        self.category_list_2 = ["" for _ in range(3)]
-
-        self.experiment_list = []
-        self.list_experiment_status = None
-        self.notes = ""
-
-        self.flag_2k = False
-        self.price_K = 1.0
-        self.accurate_density = 0.0
-
-        self.mass = Decimal(0)
-        self.price = Decimal(0)
-        self.suhoi = Decimal(0)
-        self.degree_pigm = Decimal(0)
-        self.oil = Decimal(0)
-        self.const_pigm = Decimal(0)
-        self.hiding_pigm = Decimal(0)
-        self.hiding_wet = Decimal(0)
-        self.hiding_dry = Decimal(0)
-        self.philum = Decimal(0)
-        self.okp = Decimal(0)
-        self.kokp = Decimal(0)
-        self.okp_kokp = Decimal(0)
-        self.hiding_dry = Decimal(0)
-        self.density = Decimal(0)
-        self.volume_suhoi = Decimal(0)
-
-    def get_density(self):
-        if self.accurate_density > 0.0:
-            return Decimal(self.accurate_density)
-        else:
-            return self.density
-
-    def map_encrypt(self, _str):
-        _str = str(_str)
-        password = Secrets.password
-        if self.project not in self.not_encoded_projects and _str != "$None":
-            result = Secrets().symmetric_encrypt(_str.encode(), password)
-        else:
-            result = _str
-        return result
-
-    def map_decrypt(self, byte):
-        password = Secrets.password
-        if self.project not in self.not_encoded_projects and byte != "$None":
-            result = Secrets().symmetric_decrypt(byte, password).decode()
-        else:
-            result = byte
-        return result
-
-#TODO: Сохранять категории и загружать
-    def load_data(self):
-        with SqliteDict('saves/' + self.project + '/params') as mydict:
-            enc_data_params = mydict['params']
-            enc_data_params_value = mydict['params_value']
-            if self.project not in self.not_encoded_projects:
-                for params, params_value in zip(enc_data_params, enc_data_params_value):
-                    self.project_params.append(Secrets().symmetric_decrypt(params, self.password).decode())
-                    self.project_params_value.append(Secrets().symmetric_decrypt(params_value, self.password).decode())
-            else:
-                self.project_params = enc_data_params
-                self.project_params_value = enc_data_params_value
-            self.project_color = mydict.get("project_color", "#00ffffff")
-
-
-        with SqliteDict('saves/' + self.project + '/' + self.iteration) as mydict:
-            data_iteraton = dict(mydict)
-            self.data = data_iteraton.get(self.name, None)
-
-            # [0] - реактивы, [1]- масса реактивов, [2] - эксперимент параметры,
-            # [3] - полученны значения, [4] - заметки, [5] - ТЗ, [6] - расчетные характеристики,
-            # [7] - реактивы 2к, [8] - масса реактивов 2к, [9] - dict params
-        if self.data is None:
-            empty_exp_value = ("" for _ in self.project_params)
-            empty_exp_status = (0 for _ in self.project_params)
-            self.experiment_list = list(zip(self.project_params, self.project_params_value, empty_exp_value, empty_exp_status))
-
-            return
-
-        if len(self.data) > 9:
-            configs = self.data.pop(9)
-            self.price_K = configs.get('price_K', 1.0)
-            self.accurate_density = configs.get('accurate_density', 0.0)
-            self.list_experiment_status = configs.get('list_experiment_status', [0 for _ in self.data[2]])
-            self.recepture_color = configs.get("recepture_color", "#00ffffff")
-            list_comments = configs.get("list_comments", ["$None" for _ in self.data[0]])
-            list_comments_2 = configs.get("list_comments_2", ["$None" for _ in self.data[0]])
-            self.list_comments = list(map(self.map_decrypt, list_comments))
-            self.list_comments_2 = list(map(self.map_decrypt, list_comments_2))
-            self.okp_kokp = configs.get("okp_kokp", Decimal(0))
-            self.volume_suhoi = configs.get("volume_suhoi", Decimal(0))
-        else:
-            self.price_K = 1.0
-            self.accurate_density = 0.0
-            self.list_experiment_status = [0 for _ in self.data[2]]
-            self.recepture_color = "#00ffffff"
-            self.list_comments = ["$None" for _ in self.data[0]]
-            self.list_comments_2 = ["$None" for _ in self.data[0]]
-            self.okp_kokp = Decimal(0)
-            self.volume_suhoi = Decimal(0)
-
-        for i, param in enumerate(self.data):
-            self.data[i] = list(map(self.map_decrypt, param))
-
-        self.component_list = list(zip(self.data[0], self.data[1]))
-        self.component_list_2 = list(zip(self.data[7], self.data[8]))
-        self.experiment_list = list(zip(self.data[2], self.data[5], self.data[3], self.list_experiment_status))
-        notes = self.data[4]
-        if isinstance(notes, list):
-            notes = notes[0]
-        self.notes = notes
-
-        # Порядок как в save(): ['Цена','м.д.н.в','СП','ОКП','Масло','Кп','Ср укрыв','Укрыв сух пленки','Филум', 'КОКП', 'Укр мокрой пл', 'плотность']
-        properties = self.data[6]
-        self.price = properties[0]
-        self.suhoi = properties[1]
-        self.degree_pigm = properties[2]
-        self.okp = properties[3]
-        self.oil = properties[4]
-        self.const_pigm = properties[5]
-        self.hiding_pigm = properties[6]
-        self.hiding_dry = properties[7]
-        self.philum = properties[8]
-        self.kokp = properties[9]
-        self.hiding_wet = properties[10]
-        self.density = properties[11]
-
-        for comp in self.component_list_2:
-            if comp[0] != '' and comp[1] != '':
-                self.flag_2k = True
-
-    def save(self, event=None, save_as=None):
-        if save_as is not None:
-            self.iteration = save_as[0]
-            self.name = save_as[1]
-
-        self.all_count()
-        # [0] - реактивы, [1]- масса реактивов, [2] - эксперимент параметры,
-        # [3] - полученны значения, [4] - заметки, [5] - ТЗ, [6] - расчетные характеристики,
-        # [7] - реактивы 2к, [8] - масса реактивов 2к, [9] - dict params
-        reactives = []
-        reactives_mass = []
-        experiment_params = []
-        experiment_value = []
-        note = self.notes
-        needed_experiment_value = []
-        properies = []
-        reactives_2 = []
-        reactives_mass_2 = []
-        dict_params = {}
-        list_comments = []
-        list_comments_2 = []
-        list_experiment_status = []
-        # print(self.component_list)
-        for row in self.component_list:
-            if isinstance(row, str):
-                reactives.append("")
-                reactives_mass.append("")
-                list_comments.append(row)
-            else:
-                reactives.append(row[0])
-                reactives_mass.append(row[1])
-                list_comments.append("$None")
-
-        for row in self.component_list_2:
-            if isinstance(row, str):
-                reactives_2.append("")
-                reactives_mass_2.append("")
-                list_comments_2.append(row)
-            else:
-                reactives_2.append(row[0])
-                reactives_mass_2.append(row[1])
-                list_comments_2.append("$None")
-
-        for name, need, value, status in self.experiment_list:
-            experiment_params.append(name)
-            experiment_value.append(value)
-            needed_experiment_value.append(need)
-            list_experiment_status.append(status)
-
-        # self.properies=['Цена','м.д.н.в','СП','ОКП','Масло','Кп','Ср укрыв','Укрыв сух пленки','Филум', 'КОКП', 'Укр мокрой пл', 'плотность']
-        # old style
-        properies = [
-            self.price,
-            self.suhoi,
-            self.degree_pigm,
-            self.okp,
-            self.oil,
-            self.const_pigm,
-            self.hiding_pigm,
-            self.hiding_dry,
-            self.philum,
-            self.kokp,
-            self.hiding_wet,
-            self.get_density(),
-        ]
-
-        dict_params['price_K'] = self.price_K
-        dict_params['accurate_density'] = self.accurate_density
-        dict_params["list_experiment_status"] = list_experiment_status
-        dict_params["recepture_color"] = self.recepture_color
-        dict_params["list_comments"] = list(map(self.map_encrypt, list_comments))
-        dict_params["list_comments_2"] = list(map(self.map_encrypt, list_comments_2))
-        dict_params["okp_kokp"] = self.okp_kokp
-        dict_params["volume_suhoi"] = self.volume_suhoi
-
-        with SqliteDict('saves/' + self.project + '/' + self.iteration) as mydict:
-
-            # [0] - реактивы, [1]- масса реактивов, [2] - эксперимент параметры,
-            # [3] - полученны значения, [4] - заметки, [5] - ТЗ, [6] - расчетные характеристики,
-            # [7] - реактивы 2к, [8] - масса реактивов 2к, [9] - dict params
-            mydict[self.name] = [list(map(self.map_encrypt, reactives)),
-                                 list(map(self.map_encrypt, reactives_mass)),
-                                 list(map(self.map_encrypt, experiment_params)),
-                                 list(map(self.map_encrypt, experiment_value)),
-                                 list(map(self.map_encrypt, [note, ])),
-                                 list(map(self.map_encrypt, needed_experiment_value)),
-                                 list(map(self.map_encrypt, properies)),
-                                 list(map(self.map_encrypt, reactives_2)),
-                                 list(map(self.map_encrypt, reactives_mass_2)),
-                                 dict_params,
-                                 ]
-            mydict.commit()
-
-    def delete(self):
-        with SqliteDict('saves/' + self.project + '/' + self.iteration) as mydict:
-            mydict.pop(self.name)
-            mydict.commit()
-
-    def get_count_dict(self) -> dict:
-        recepture = self
-        map_dict_param = {
-            "Цена": recepture.price,
-            "Маслоемкость 1-го рода": recepture.oil,
-            "Масс.д.н.в": recepture.suhoi,
-            "Объем.д.н.в": recepture.volume_suhoi,
-            "ОКП": recepture.okp,
-            "КОКП": recepture.kokp,
-            "ОКП/КОКП": recepture.okp_kokp,
-            "Укрывистость пигментов": recepture.hiding_pigm,
-            "Укрывистость мокрой пленки": recepture.hiding_wet,
-            "Укрывистость сухой пленки": recepture.hiding_dry,
-            "Филум пигментов": recepture.philum,
-            "Плотность": recepture.get_density(),
-            "Степень пигментирования": recepture.degree_pigm,
-            "Константа наполнения": recepture.const_pigm,
-        }
-        return map_dict_param
-
-    def count_mass(self, all=False) -> Decimal:
-        components, _ = self.get_actual_data_for_count(all=all)
-        components = list(map(lambda x: Decimal(x[1].replace(",", ".")), components))
-        if len(components) !=0:
-            summ = reduce(lambda x, y: x + y, components)
-        else:
-            summ = Decimal(0)
-        self.mass = summ
-        return self.mass
-
-    def get_actual_data_for_count(self, all=False) -> Tuple[tuple, str]:
-        # retrun [((name, value), category), ...]
-        # retrun [((comment,), category), ...]
-
-        if self.flag_2k:
-            components = self.component_list + self.component_list_2
-            categories = self.category_list + self.category_list_2
-        else:
-            components = self.component_list
-            categories = self.category_list
-
-        data = list(zip(components, categories))
-        data = list(filter(lambda foo: len(foo[0]) > 1, data))
-        if all:
-            data = list(filter(lambda foo: len(foo[0][1]) > 0, data))
-            # print(data)
-
-        else:
-            data = list(filter(lambda foo: foo[1] != "", data))
-
-        data = list(filter(lambda foo: type(foo[0]) == tuple, data))
-        if len(list(zip(*data))) != 0:
-            components, categories = list(zip(*data))
-        else:
-            components, categories = [], []
-            print("Нет компонентов в рецептуре")
-        return components, categories
-
-    def create_category_objs(self):
-        components, categories = self.get_actual_data_for_count()
-
-        self.list_of_solvent_objects = []
-        self.list_of_pigment_objects = []
-        self.list_of_filler_objects = []
-        self.list_of_film_objects = []
-        self.list_of_additive_objects = []
-        self.list_of_pigmpast_objects = []
-        self.list_of_hardener_objects = []
-
-        for (name, mass), cat in zip(components, categories):
-            if cat == "Solvents":
-                self.list_of_solvent_objects.append(Solvents(name, mass))
-            elif cat == "Pigments":
-                self.list_of_pigment_objects.append(Pigments(name, mass))
-            elif cat == "Fillers":
-                self.list_of_filler_objects.append(Fillers(name, mass))
-            elif cat == "Films":
-                self.list_of_film_objects.append(Films(name, mass))
-            elif cat == "Additives":
-                self.list_of_additive_objects.append(Additives(name, mass))
-            elif cat == "PigmPast":
-                self.list_of_pigmpast_objects.append(Pigmpasts(name, mass))
-            elif cat == "Hardener":
-                self.list_of_hardener_objects.append(Hardeners(name, mass))
-            else:
-                pass
-
-    def get_components_obj(self):
-        self.create_category_objs()
-
-        return self.list_of_solvent_objects + self.list_of_pigment_objects + self.list_of_filler_objects + \
-        self.list_of_film_objects + self.list_of_additive_objects + self.list_of_pigmpast_objects +\
-        self.list_of_hardener_objects
-
-    def all_count(self):
-        info_text = ""
-        # Сбрасываем характеристики: после load_data в них строки из файла, и если какой-то
-        # расчет упадет, в интерфейс должен попасть 0, а не старое строковое значение
-        for attr in ("price", "suhoi", "degree_pigm", "oil", "const_pigm", "hiding_pigm", "hiding_wet",
-                     "hiding_dry", "philum", "okp", "kokp", "okp_kokp", "density", "volume_suhoi"):
-            setattr(self, attr, Decimal(0))
-        self.count_mass()
-        self.create_category_objs()
-
-        list_count_funcs = [(self.count_price, "Ошибка в расчете цены. Переведите валюту в Руб."),
-                            (self.all_mass_for_suhoi_f, "Ошибка в расчете массы"),
-                            (self.all_suhoi_in_objects, "Ошибка при расчете м.д.н.в."),
-                            (lambda: self.all_suhoi_in_objects(for_volume=True), "Ошибка при расчете м.д.н.в."),
-                            (self.all_density_in_objects, "Ошибка в расчете плотности"),
-                            (self.all_degree_pigm_in_objects, "Ошибка в расчете степени пигм."),
-                            (self.all_okp_in_objects, "Ошибка в расчете ОКП"),
-                            (self.all_oil_in_objects, "Ошибка в расчете маслоемкости"),
-                            (self.all_const_pigm_in_objects, "Ошибка в расчете кН"),
-                            (self.all_hiding_in_objects, "Ошибка в расчете укрывистости"),
-                            (self.filum_in_objects, "Ошибка в расчете филума"),
-                            (self.all_kokp_maslo_in_objects, "Ошибка в расчете КОКП"),
-                            (self.all_volume_suhoi_in_objects, 'Ошибка в расчете об. доли нелетучих в-в'),
-                            ]
-
-
-        for count_func, error_text in list_count_funcs:
-            try:
-                count_func()
-            except Exception as e:
-                info_text = info_text + error_text + "\n"
-                print(traceback.format_exc())
-                logging.info(e, exc_info=True)
-
-        if info_text != "":
-            info_text = 'ОШИБКА ПРИ РАСЧЕТЕ! \nПроверьте расчетные значения используемых ' \
-                        '\nкомпонентов в Моя лаборатория.\n' + info_text
-            InfoWindow(info_text, cancel_f=False).exec()
-
-    def count_price(self):
-        all_mass = self.mass
-        all_price = Decimal(0)
-
-        for i in self.list_of_solvent_objects:
-            all_price += (i.mass * i.price) / all_mass
-        for i in self.list_of_pigment_objects:
-            all_price += (i.mass * i.price) / all_mass
-        for i in self.list_of_filler_objects:
-            all_price += (i.mass * i.price) / all_mass
-        for i in self.list_of_film_objects:
-            all_price += (i.mass * i.price) / all_mass
-        for i in self.list_of_additive_objects:
-            all_price += (i.mass * i.price) / all_mass
-        for i in self.list_of_pigmpast_objects:
-            all_price += (i.mass * i.price) / all_mass
-        for i in self.list_of_hardener_objects:
-            all_price += (i.mass * i.price) / all_mass
-        all_price *= Decimal(self.price_K)
-
-        self.price = all_price
-
-
-    def all_mass_for_suhoi_f(self):
-        all_mass = Decimal(0)
-        suhoi_check = int(get_suhoi_type())
-
-        for i in self.list_of_solvent_objects:
-            i = i.mass
-            all_mass += i
-        for i in self.list_of_pigment_objects:
-            i = i.mass
-            all_mass += i
-        for i in self.list_of_filler_objects:
-            i = i.mass
-            all_mass += i
-        for i in self.list_of_film_objects:
-            i = i.mass
-            all_mass += i
-        for i in self.list_of_pigmpast_objects:
-            i = i.mass
-            all_mass += i
-
-        if suhoi_check == 1:
-            for i in self.list_of_additive_objects:
-                all_mass += i.mass
-        else:
-            for i in self.list_of_additive_objects:
-                if i.type.lower() == 'пластификатор':
-                    all_mass += i.mass
-        if suhoi_check == 1 or suhoi_check == 2:
-            for i in self.list_of_hardener_objects:
-                all_mass += i.mass
-
-        self.all_mass_for_suhoi = all_mass
-
-    def all_suhoi_in_objects(self, for_volume=False):
-        if for_volume:
-            all_mass = self.mass
-        else:
-            all_mass = self.all_mass_for_suhoi
-
-        all_suhoi = Decimal(0)
-
-        if for_volume:
-            suhoi_check = 1  # учитывать всё
-        else:
-            suhoi_check = int(get_suhoi_type())
-
-        for i in self.list_of_solvent_objects:
-            all_suhoi += (i.mass * i.suhoi) / all_mass
-
-        for i in self.list_of_pigment_objects:
-            all_suhoi += i.mass / all_mass
-
-        for i in self.list_of_filler_objects:
-            all_suhoi += i.mass / all_mass
-
-        for i in self.list_of_film_objects:
-            all_suhoi += (i.mass * i.suhoi) / all_mass
-
-        for i in self.list_of_additive_objects:
-            if suhoi_check == 1:
-                all_suhoi += (i.mass * i.suhoi) / all_mass
-            if suhoi_check == 2 or suhoi_check == 3:
-                if i.type.lower() == 'пластификатор':
-                    all_suhoi += (i.mass * i.suhoi) / all_mass
-
-        for i in self.list_of_pigmpast_objects:
-            all_suhoi += (i.mass * i.suhoi) / all_mass
-
-        if suhoi_check == 1 or suhoi_check == 2:
-            for i in self.list_of_hardener_objects:
-                all_suhoi += (i.mass * i.suhoi) / all_mass
-
-        if not for_volume:
-            all_suhoi = all_suhoi * 100
-            # all_suhoi = self.normalize_number(all_suhoi)
-            self.suhoi = all_suhoi
-        else:
-            self.all_suhoi_for_volume = all_suhoi
-
-    def all_density_in_objects(self):
-        all_mass = self.mass
-        volume = Decimal(0)
-        for i in self.list_of_solvent_objects:
-            i = i.mass / i.density
-            volume += i
-        for i in self.list_of_pigment_objects:
-            i = i.mass / i.density
-            volume += i
-        for i in self.list_of_filler_objects:
-            i = i.mass / i.density
-            volume += i
-        for i in self.list_of_film_objects:
-            i = i.mass / i.density
-            volume += i
-        for i in self.list_of_pigmpast_objects:
-            i = i.mass / i.density
-            volume += i
-        for i in self.list_of_additive_objects:
-            i = i.mass / i.density
-            volume += i
-        for i in self.list_of_hardener_objects:
-            i = i.mass / i.density
-            volume += i
-
-        self.density = all_mass / volume
-
-    def all_volume_suhoi_in_objects(self):
-        suhoi = self.all_suhoi_for_volume
-        if self.accurate_density > 0.0:
-            lkm_volume = Decimal(100) / Decimal(self.accurate_density)
-        else:
-            if self.density > 0:
-                lkm_volume = Decimal(100) / Decimal(self.density)
-            else:
-                lkm_volume = 0
-        # print('лкм объем:'+str(lkm_volume))
-
-        # (4.3) Плотность летучих — усреднение через объёмы: ρ = Σm / Σ(m/ρ).
-        # Компоненты без указанной плотности растворителя в усреднении не участвуют.
-        volatile = self.list_of_film_objects + self.list_of_hardener_objects + \
-                   self.list_of_pigmpast_objects + self.list_of_solvent_objects + self.list_of_additive_objects
-        volatile = [(i.mass * (Decimal(1) - i.suhoi), i.density_solvent)
-                    for i in volatile if i.density_solvent > 0]
-        density_solvent = volume_averaged_density(volatile)
-        if density_solvent == Decimal(0):
-            self.volume_suhoi = Decimal(0)
-            return
-
-        # print('плотность растворителя:' + str(density_solvent))
-
-        if density_solvent != Decimal(0) and lkm_volume != Decimal(0):
-            solvent_volume = (Decimal(1.0) - suhoi) * 100 / density_solvent
-            # print('объем растворителя:' + str(solvent_volume))
-            volume_suhoi = (lkm_volume - solvent_volume) * 100 / lkm_volume
-
-        else:
-            volume_suhoi = Decimal(0)
-
-        self.volume_suhoi = volume_suhoi
-
-    def all_degree_pigm_in_objects(self):
-        pigm = Decimal(0)
-        film = Decimal(0)
-        for i in self.list_of_pigment_objects:
-            pigm += i.mass
-        for i in self.list_of_filler_objects:
-            pigm += i.mass
-        for i in self.list_of_pigmpast_objects:
-            pigm += (i.mass * i.suhoi_pigm)
-
-        for i in self.list_of_film_objects:
-            film += (i.mass * i.suhoi)
-        for i in self.list_of_hardener_objects:
-            film += (i.mass_for_params * i.suhoi)
-        for i in self.list_of_pigmpast_objects:
-            film += (i.mass * i.suhoi_film)
-        for i in self.list_of_additive_objects:
-            if i.type.lower() == 'пластификатор':
-                film += (i.mass * i.suhoi)
-
-        try:
-            degree_pigm = Decimal(pigm / film).quantize(Decimal("1.00"), "ROUND_HALF_EVEN")
-        except Exception as e:
-            logging.error(e, exc_info=True)
-            degree_pigm = Decimal(0)
-
-        self.degree_pigm = degree_pigm
-
-    def all_okp_in_objects(self):
-
-        filler_and_pigm_volume = Decimal(0)
-        film_volume = Decimal(0)
-
-        try:
-            for i in self.list_of_pigment_objects:
-                filler_and_pigm_volume += (
-                        (i.mass) / (i.density))
-            for i in self.list_of_filler_objects:
-                filler_and_pigm_volume += (
-                        (i.mass) / (i.density))
-            for i in self.list_of_pigmpast_objects:
-                filler_and_pigm_volume += (
-                        (i.mass * i.suhoi_pigm) / (
-                    i.density_pigm))
-
-            for i in self.list_of_film_objects:
-                film_volume += ((i.mass * i.suhoi) / (
-                    i.density_dry))
-            for i in self.list_of_hardener_objects:
-                film_volume += ((i.mass_for_params * i.suhoi) / (
-                    i.density_dry))
-            for i in self.list_of_pigmpast_objects:
-                film_volume += (
-                        i.mass * i.suhoi_film /
-                        i.density_dry)
-
-            for i in self.list_of_additive_objects:
-                if i.type.lower() == 'пластификатор':
-                    film_volume += ((i.mass * i.suhoi) / (
-                        i.density))
-
-            okp = (filler_and_pigm_volume * 100) / (filler_and_pigm_volume + film_volume)
-
-        except Exception as e:
-            logging.error(e, exc_info=True)
-            okp = Decimal(0)
-
-        self.okp = okp
-
-    def all_oil_in_objects(self):
-        all_mass = Decimal(0)
-        all_maslo = Decimal(0)
-        for i in self.list_of_pigment_objects:
-            i = i.mass
-            all_mass += i
-        for i in self.list_of_filler_objects:
-            i = i.mass
-            all_mass += i
-        for i in self.list_of_pigmpast_objects:
-            i = i.mass * i.suhoi_pigm
-            all_mass += i
-
-        for i in self.list_of_pigment_objects:
-            all_maslo += (i.mass * i.maslo) / all_mass
-
-        for i in self.list_of_filler_objects:
-            all_maslo += (i.mass * i.maslo) / all_mass
-
-        for i in self.list_of_pigmpast_objects:
-            all_maslo += (i.mass * i.suhoi_pigm
-                          * i.maslo) / all_mass
-
-        self.oil = all_maslo
-
-    def all_const_pigm_in_objects(self):
-        all_maslo = self.oil
-        degree_pigm = self.degree_pigm
-        const_pigm = all_maslo * degree_pigm
-        self.const_pigm = const_pigm
-
-    def all_hiding_in_objects(self):
-        all_mass = self.all_mass_for_suhoi
-        all_mass_pigm = Decimal(0)
-        all_hiding = Decimal(0)
-        for i in self.list_of_pigment_objects:
-            i = i.mass
-            all_mass_pigm += i
-        for i in self.list_of_pigmpast_objects:
-            i = i.mass * i.suhoi_pigm
-            all_mass_pigm += i
-
-        for i in self.list_of_pigment_objects:
-            all_hiding += (i.mass * i.hiding) / all_mass_pigm
-
-        for i in self.list_of_pigmpast_objects:
-            all_hiding += (i.mass * i.suhoi_pigm
-                           * i.hiding) / all_mass_pigm
-
-        self.hiding_pigm = all_hiding
-
-        suhoi = self.suhoi
-        if all_mass != Decimal(0) and all_mass_pigm != Decimal(0):
-            hiding_lkp = (all_hiding * suhoi * 100) / (all_mass_pigm * 100 / all_mass)
-        else:
-            hiding_lkp = Decimal(0)
-
-        self.hiding_dry = hiding_lkp / 100
-
-        if suhoi != Decimal(0):
-            wet_hiding_lkp = hiding_lkp / suhoi
-        else:
-            wet_hiding_lkp = Decimal(0)
-
-        self.hiding_wet = wet_hiding_lkp
-
-    def filum_in_objects(self):
-        all_mass_pigm = Decimal(0)
-        filum = Decimal(0)
-
-        try:
-            for i in self.list_of_pigment_objects:
-                i = i.mass
-                all_mass_pigm += i
-            for i in self.list_of_pigmpast_objects:
-                i = i.mass * i.suhoi_pigm
-                all_mass_pigm += i
-
-            for i in self.list_of_pigment_objects:
-                filum += (i.mass * i.maslo *
-                          i.hiding) / all_mass_pigm
-            for i in self.list_of_pigmpast_objects:
-                filum += (i.mass * i.suhoi_pigm *
-                          i.hiding
-                          * i.maslo) / all_mass_pigm
-        except Exception as e:
-            logging.error(e, exc_info=True)
-
-            filum = Decimal(0)
-        filum = filum / Decimal(100)
-
-        self.philum = filum
-
-    def all_kokp_maslo_in_objects(self):
-        """(8) КОКП = 100 / (1 + М_см·ρ_пиг / 93,5).
-
-        Маслоёмкость — граммы льняного масла на 100 г пигмента, поэтому объём масла считается
-        по плотности льняного масла (0,935 г/см³), а не связующего рецептуры.
-        """
-        # Средняя плотность пигментов и наполнителей — усреднение через объёмы
-        filler_and_pigm_density = volume_averaged_density(
-            [(i.mass, i.density) for i in self.list_of_pigment_objects + self.list_of_filler_objects] +
-            [(i.mass * i.suhoi_pigm, i.density_pigm) for i in self.list_of_pigmpast_objects]
-        )
-        if filler_and_pigm_density == 0:  # нет пигментов и наполнителей — КОКП не определена
-            self.kokp = Decimal(0)
-            self.okp_kokp = Decimal(0)
-            return
-
-        self.kokp = 100 / (1 + self.oil * filler_and_pigm_density / LINSEED_OIL_DENSITY_X100)
-        self.okp_kokp = self.okp / self.kokp * 100
-
-    def count_delta_e_color(self) -> str:
-        alfa1 = self.project_color[0:3]
-        r1 = float(int(self.project_color[3:5], 16))
-        g1 = float(int(self.project_color[5:7], 16))
-        b1 = float(int(self.project_color[7:], 16))
-
-        if self.recepture_color is None:
-            return ""
-
-        alfa2 = self.recepture_color[0:3]
-        r2 = float(int(self.recepture_color[3:5], 16))
-        g2 = float(int(self.recepture_color[5:7], 16))
-        b2 = float(int(self.recepture_color[7:], 16))
-
-        # прозрачные исключаем
-        if alfa1 == "#00" or alfa2 == "#00":
-            return ""
-
-        rgb1 = [r1 / 255, g1 / 255, b1 / 255]
-        rgb2 = [r2 / 255, g2 / 255, b2 / 255]
-
-        lab1 = color_kit.rgb2lab(rgb1)
-        lab2 = color_kit.rgb2lab(rgb2)
-
-        L1 = round(lab1[0], 1)
-        a1 = round(lab1[1], 1)
-        b1 = round(lab1[2], 1)
-
-        L2 = round(lab2[0], 1)
-        a2 = round(lab2[1], 1)
-        b2 = round(lab2[2], 1)
-
-        delta = ((L1 - L2) ** 2 + (a1 - a2) ** 2 + (b1 - b2) ** 2) ** 0.5
-        delta = str(round(delta, 2)).replace(".", ",")
-        return delta
-
-
 class SearchCombobox(CustomEntry):
     def __init__(self, parent, list_names):
         super(SearchCombobox, self).__init__(parent)
@@ -2194,192 +1402,6 @@ class ReceptureSettings(QtWidgets.QWidget):
         update_config_param("suhoi_type",str(self.type_dry_mass_count.currentIndex() + 1))
         self.closeEvent(None)
         self.destroy()
-
-
-class Component:
-    db = DB()
-
-    def __init__(self, name, mass, category):
-        self.db = Component.db
-        self.name = name
-        self.mass = Decimal(mass.replace(",", "."))
-        valuta = self.db.get_info_reactive(category, self.name, 'valuta')[0][0]
-        price = self.get_and_fix_from_db(category, self.name, 'price')
-        try:
-            if valuta != 'Руб':
-                self.price = self.convert_price(valuta, price)
-            else:
-                self.price = price
-        except Exception as e:
-            logging.error("Не удалось перевести цену", e)
-            self.price = Decimal(0)
-        self.dry_mass = None
-
-    def get_and_fix_from_db(self, category, component, param) -> Decimal:
-        result = self.db.get_info_reactive(category, component, param)[0][0].replace(",", ".")
-        try:
-            result = Decimal(result)
-        except Exception as e:
-            result = Decimal(0)
-            logging.error(f"Ошибка при создании объекта {self.name}", e)
-        return result
-
-    def convert_price(self, valuta: str, price: Decimal) -> Decimal:
-        get_xml = requests.get(
-            'http://www.cbr.ru/scripts/XML_daily.asp'
-        )
-        exchange_rate = {}
-        # Парсинг XML используя ElementTree
-        structure = ET.fromstring(get_xml.content)
-
-        # Поиск курса доллара (USD ID: R01235)
-        dollar = structure.find("./*[@ID='R01235']/Value")
-        exchange_rate['$'] = dollar.text.replace(',', '.')
-
-        # Поиск курса евро (EUR ID: R01239)
-        euro = structure.find("./*[@ID='R01239']/Value")
-        exchange_rate['€'] = euro.text.replace(',', '.')
-        converted_price = price * Decimal(exchange_rate[valuta])
-
-        return converted_price
-
-
-class Solvents(Component):
-    def __init__(self, name, mass):
-        super(Solvents, self).__init__(name, mass, 'Solvents')
-        self.density = self.get_and_fix_from_db('Solvents', self.name, 'density')
-        self.density_solvent = self.density
-        self.suhoi = Decimal('0')
-        self.dry_mass = Decimal('0')
-        # print(self.to_string())
-
-    def to_string(self):
-        return f"""Растворитель:
-        Цена: {self.price}
-        Плотность: {self.density}"""
-
-
-class Pigments(Component):
-    def __init__(self, name, mass):
-        super(Pigments, self).__init__(name, mass, 'Pigments')
-        self.density = self.get_and_fix_from_db('Pigments', self.name, 'density')
-        self.maslo = self.get_and_fix_from_db('Pigments', self.name, 'maslo')
-        self.hiding = self.get_and_fix_from_db('Pigments', self.name, 'hiding')
-        self.suhoi = Decimal("1")
-        self.dry_mass = Decimal(mass.replace(",", "."))
-
-    def to_string(self):
-        return f"""Пигмент:
-        Цена: {self.price}
-        Плотность: {self.density}
-        Маслоемкость: {self.maslo}
-        Укрывистость: {self.hiding}"""
-
-
-class Fillers(Component):
-    def __init__(self, name, mass):
-        super(Fillers, self).__init__(name, mass, 'Fillers')
-        self.density = self.get_and_fix_from_db('Fillers', self.name, 'density')
-        self.maslo = self.get_and_fix_from_db('Fillers', self.name, 'maslo')
-        self.suhoi = Decimal("1")
-        self.dry_mass = Decimal(mass.replace(",", "."))
-
-    def to_string(self):
-        return f"""Наполнитель:
-        Цена: {self.price}
-        Плотность: {self.density}
-        Маслоемкость: {self.maslo}"""
-
-
-class Films(Component):
-    def __init__(self, name, mass):
-        super(Films, self).__init__(name, mass, 'Films')
-        self.suhoi = self.get_and_fix_from_db('Films', self.name, 'suhoi')
-        self.density_dry = self.get_and_fix_from_db('Films', self.name, 'density_dry')
-        self.density = self.get_and_fix_from_db('Films', self.name, 'density')
-        self.density_solvent = self.get_and_fix_from_db('Films', self.name, 'density_solvent')
-        self.dry_mass = Decimal(mass.replace(",", ".")) * self.suhoi
-        self.func_groups = self.get_and_fix_from_db('Films', self.name, 'func_groups')
-
-    def to_string(self):
-        return f"""Пленкообразователь:
-        Цена: {self.price}
-        Плотность: {self.density}
-        Плотность сухой пленки: {self.density_dry}
-        Плотность растворителя: {self.density_solvent}
-        Массовая доля нелетучих веществ: {self.suhoi}
-        Грамм/эквивалент функциональных групп: {self.func_groups}"""
-
-
-class Additives(Component):
-    def __init__(self, name, mass):
-        super(Additives, self).__init__(name, mass, 'Additives')
-        self.suhoi = self.get_and_fix_from_db('Additives', self.name, 'suhoi')
-        self.dosage = self.db.get_info_reactive('Additives', self.name, 'dosage')[0][0]
-        self.density = self.get_and_fix_from_db('Additives', self.name, 'density')
-        self.type = self.db.get_info_reactive('Additives', self.name, 'type')[0][0]
-        self.density_solvent = self.get_and_fix_from_db('Additives', self.name, 'density_solvent')
-        self.dry_mass = Decimal(mass.replace(",", ".")) * self.suhoi
-
-    def to_string(self):
-        return f"""Функциональная добавка:
-           Цена: {self.price}
-           Плотность: {self.density}
-           Тип: {self.type}
-           Плотность растворителя: {self.density_solvent}
-           Массовая доля нелетучих веществ: {self.suhoi}"""
-
-
-class Pigmpasts(Component):
-    def __init__(self, name, mass):
-        super(Pigmpasts, self).__init__(name, mass, 'Pigmpast')
-        self.suhoi = self.get_and_fix_from_db('Pigmpast', self.name, 'suhoi')
-        self.suhoi_pigm = self.get_and_fix_from_db('Pigmpast', self.name, 'suhoi_pigm')
-        self.suhoi_film = self.get_and_fix_from_db('Pigmpast', self.name, 'suhoi_film')
-        self.maslo = self.get_and_fix_from_db('Pigmpast', self.name, 'maslo')
-        self.density = self.get_and_fix_from_db('Pigmpast', self.name, 'density')
-        self.density_dry = self.get_and_fix_from_db('Pigmpast', self.name, 'density_dry')
-        self.density_pigm = self.get_and_fix_from_db('Pigmpast', self.name, 'density_pigm')
-        self.hiding = self.get_and_fix_from_db('Pigmpast', self.name, 'hiding')
-        self.density_solvent = self.get_and_fix_from_db('Pigmpast', self.name, 'density_solvent')
-        self.dry_mass = Decimal(mass.replace(",", ".")) * self.suhoi
-
-    def to_string(self):
-        return f"""Пигментная паста:
-        Цена: {self.price}
-        Массовая доля нелетучих веществ: {self.suhoi}
-        Массовая доля наполнения: {self.suhoi_pigm}
-        Массовая доля пленкообразователя: {self.suhoi_film}
-        Плотность пасты: {self.density}
-        Плотность растворителя: {self.density_solvent}
-        Плотность сухой пленки: {self.density_dry}
-        Средняя плотность наполнения: {self.density_pigm}
-        Средняя маслоемкость наполнения: {self.maslo}
-        Укрывистость пигментов: {self.hiding}"""
-
-
-class Hardeners(Component):
-    def __init__(self, name, mass):
-        super(Hardeners, self).__init__(name, mass, 'Hardener')
-        self.suhoi = self.get_and_fix_from_db('Hardener', self.name, 'suhoi')
-        self.func_groups = self.db.get_info_reactive('Hardener', self.name, 'func_groups')[0][0]
-        self.density = self.get_and_fix_from_db('Hardener', self.name, 'density')
-        self.density_dry = self.get_and_fix_from_db('Hardener', self.name, 'density_dry')
-        countable = self.db.get_info_reactive('Hardener', self.name, 'countable')[0][0]
-        if countable.lower().strip() == 'да':
-            self.mass_for_params = self.mass
-        else:
-            self.mass_for_params = Decimal('0')  # для расчета окп кокп СП
-        self.density_solvent = self.get_and_fix_from_db('Hardener', self.name, 'density_solvent')
-        self.dry_mass = Decimal(mass.replace(",", ".")) * self.suhoi
-
-    def to_string(self):
-        return f"""Отвердитель:
-           Цена: {self.price}
-           Плотность: {self.density}
-           Плотность сухого компонента: {self.density_dry}
-           Плотность растворителя: {self.density_solvent}
-           Массовая доля нелетучих веществ: {self.suhoi}"""
 
 
 class CountAdditiveWindow(QtWidgets.QWidget):
@@ -2558,100 +1580,54 @@ class CountAdditiveWindow(QtWidgets.QWidget):
 
     def name_changed(self, text):
         if text in self.list_all_names:
-            self.additive_obj = Additives(text, "0")
-            info = self.additive_obj.dosage
-
-            if self.additive_obj.type.lower() == "сиккатив":
-                self.type = "Сиккатив"
-                self.dry_rb.hide()
-                self.all_mass_rb.hide()
-                self.metal_w.show()
-                info += '\n\nСправочная дозировка для сухого алкида: \nКобальт - 0,03-0,05%' \
-                              ' \tМарганец - 0,02-0,04% \tСвинец - 0,06-0,08%' \
-                              ' \nЦирконий - 0,08-0,15% \tКальций - 0,05-2,00% ' \
-                              ' \tВанадий - 0,02-0,07% \nЖелезо - 0,02-0,05% \tЦерий - 0,1-0,2% \tКальций - 0,05-2,0% ' \
-                              '\nАлюминий - 0,2-1,0% \tЦинк - 0,05-0,25% \tВисмут - 0,02-0,1% ' \
-                              '\nСтронций - 0,1-0,5% \tБарий - 0,1-0,25% \tЛитий - 0,1-0,02% ' \
-                              '\nРедкоземельные(La, Nd) - 0,1-0,3%' \
-                              '\nДля смесевых сиккативов расчет ведется по ' \
-                              'основному металлу \n(дающему наиболее желаемые свойства).' \
-                              ' \nАнтипленка,например, МЕКО добавляется в количестве 10% от массы сиккатива.'
-            else:
-                self.dry_rb.show()
-                self.all_mass_rb.show()
-                self.metal_w.hide()
-                self.type = "Добавка"
-
-            self.info.setText(info)
+            self.additive_obj = load_component("Additives", text)
         else:
             self.additive_obj = None
-            self.type = None
+        if self.additive_obj is None:
             self.info.setText("")
             self.clear()
-
-    def count(self):
-        if self.type == "Добавка":
-            self.count_additive()
-        elif self.type == "Сиккатив":
-            self.count_sickative()
-        else:
-            # print(self.type)
-            InfoWindow("Укажите название имеющейся функциональной добавки", cancel_f=False).exec()
-
-
-    def collect_mass(self) -> Decimal:
-        mass = Decimal(0)
-        checkbox: QtWidgets.QCheckBox
-        for checkbox in self.list_checkbox:
-            if checkbox.isChecked():
-                comp_obj: Component = checkbox.user_data
-                if self.dry_rb.isChecked() or self.type == "Сиккатив":
-                    mass += comp_obj.dry_mass
-                else:
-                    mass += comp_obj.mass
-        return mass
-
-    def count_sickative(self):
-        mass = self.collect_mass()
-        metal = self.metal_e.text().replace(",", ".")
-        if metal.strip() in ["", "."]:
-            metal = "0"
-        metal = Decimal(metal)
-        if metal == 0:
-            InfoWindow("Укажите массовую долю металла в сиккативе, %", cancel_f=False).exec()
             return
 
-        dosage = self.dosage_e.text().replace(",", ".")
-        if dosage.strip() in ["", "."]:
-            dosage = "0"
-        dosage = Decimal(dosage)
+        info = self.additive_obj.dosage
+        is_siccative = self.additive_obj.is_siccative
+        self.dry_rb.setVisible(not is_siccative)
+        self.all_mass_rb.setVisible(not is_siccative)
+        self.metal_w.setVisible(is_siccative)
+        if is_siccative:
+            table = "\n".join(f"{metal} — {dosage} %" for metal, dosage in tools.SICCATIVE_METAL_DOSAGE.items())
+            info += ("\n\nСправочная дозировка металла на сухой алкид:\n" + table +
+                     "\nДля смесевых сиккативов расчет ведется по основному металлу."
+                     "\nАнтипленка, например МЕКО, — 10% от массы сиккатива.")
+        self.info.setText(info)
 
-        result = mass * dosage / metal
+    def count(self):
+        if self.additive_obj is None:
+            InfoWindow("Укажите название имеющейся функциональной добавки", cancel_f=False).exec()
+        elif self.additive_obj.is_siccative:
+            self.count_sickative()
+        else:
+            self.count_additive()
 
-        old = self.result_e.text().replace(",", ".")
-        if old.strip() in ["", "."]:
-            old = "0"
-        old = Decimal(old)
-        result += old
+    def selected_components(self) -> list:
+        return [checkbox.user_data for checkbox in self.list_checkbox if checkbox.isChecked()]
 
-        result = normalize_number(result)
-        self.result_e.setText(result)
+    def add_to_result(self, amount: Decimal):
+        """Результат прибавляется к уже введённому значению."""
+        self.result_e.setText(normalize_number(to_decimal(self.result_e.text()) + amount))
+
+    def count_sickative(self):
+        try:
+            amount = tools.siccative_amount(self.selected_components(), to_decimal(self.dosage_e.text()),
+                                            to_decimal(self.metal_e.text()))
+        except ValueError:
+            InfoWindow("Укажите массовую долю металла в сиккативе, %", cancel_f=False).exec()
+            return
+        self.add_to_result(amount)
 
     def count_additive(self):
-        mass = self.collect_mass()
-        dosage = self.dosage_e.text().replace(",", ".")
-        if dosage.strip() in ["", "."]:
-            dosage = "0"
-        dosage = Decimal(dosage)
-        result = (mass * dosage) / Decimal(100)
-        old = self.result_e.text().replace(",", ".")
-        if old.strip() in ["", "."]:
-            old = "0"
-        old = Decimal(old)
-        result += old
-
-        result = normalize_number(result)
-        self.result_e.setText(result)
+        amount = tools.additive_amount(self.selected_components(), to_decimal(self.dosage_e.text()),
+                                       on_dry_mass=self.dry_rb.isChecked())
+        self.add_to_result(amount)
 
     def clear(self):
         self.result_e.setText("")
@@ -2667,7 +1643,7 @@ class CountHardenerWindow(QtWidgets.QWidget):
         self.list_checkbox = []
 
         list_components = self.recepture.recepture_data.get_components_obj()
-        self.list_components = list(filter(lambda x:  isinstance(x, Films), list_components))
+        self.list_components = [c for c in list_components if isinstance(c, Film)]
         self.additive_obj = None
         self.db = DB()
         self.type = None
@@ -2836,14 +1812,12 @@ class CountHardenerWindow(QtWidgets.QWidget):
         self.first_row += 1
 
     def name_changed(self, text):
-        if text in self.list_all_names:
-            self.hardener_obj = Hardeners(text, "0")
-            info = self.hardener_obj.func_groups
-            self.info.setText(info)
-        else:
-            self.hardener_obj = None
+        self.hardener_obj = load_component("Hardener", text) if text in self.list_all_names else None
+        if self.hardener_obj is None:
             self.info.setText("")
             self.clear()
+        else:
+            self.info.setText(self.hardener_obj.equivalent_weights)
 
     def count(self):
         if self.hardener_obj is not None:
@@ -2851,49 +1825,16 @@ class CountHardenerWindow(QtWidgets.QWidget):
         else:
             InfoWindow("Укажите название имеющегося отвердителя", cancel_f=False).exec()
 
-    def collect_film_obj(self) -> List:
-        checkbox: QtWidgets.QCheckBox
-        list_obj = []
-        for checkbox in self.list_checkbox:
-            if checkbox.isChecked():
-                comp_obj: Films = checkbox.user_data
-                list_obj.append(comp_obj)
-        return list_obj
+    def collect_film_obj(self) -> List[Film]:
+        return [checkbox.user_data for checkbox in self.list_checkbox if checkbox.isChecked()]
 
     def count_hardener(self):
-        list_film_obj = self.collect_film_obj()
-        result = Decimal("0")
-
-        equivalent = self.equivalent_e.text().replace(",", ".")
-        if equivalent.strip() in ["", "."]:
-            equivalent = "0"
-        equivalent = Decimal(equivalent)
-
-        const = self.const_e.text().replace(",", ".")
-        if const.strip() in ["", "."]:
-            const = "0"
-        const = Decimal(const)
-        error_components = ""
-        for film in list_film_obj:
-            film: Films
-            try:
-                result += const * film.dry_mass * equivalent / (film.func_groups * self.hardener_obj.suhoi)
-            except Exception:
-                error_components += f"{film.name}\n"
-
-        if len(error_components) > 1:
+        amount, failed = tools.hardener_amount(self.collect_film_obj(), to_decimal(self.equivalent_e.text()),
+                                               to_decimal(self.const_e.text()), self.hardener_obj.solids)
+        if failed:
             InfoWindow("Ошибка в расчетах! \nПроверьте в базе наличие функциональных групп \nу следующих компонентов:\n"
-                       f"{error_components}"
-                       f"И м.д.н.в. у {self.hardener_obj.name}", cancel_f=False).exec()
-
-        old = self.result_e.text().replace(",", ".")
-        if old.strip() in ["", "."]:
-            old = "0"
-        old = Decimal(old)
-        result += old
-
-        result = normalize_number(result)
-        self.result_e.setText(result)
+                       + "\n".join(failed) + f"\nИ м.д.н.в. у {self.hardener_obj.name}", cancel_f=False).exec()
+        self.result_e.setText(normalize_number(to_decimal(self.result_e.text()) + amount))
 
     def clear(self):
         self.result_e.setText("")
@@ -2908,7 +1849,7 @@ class RecountOnMaslo(QtWidgets.QWidget):
         self.list_checkbox = []
 
         list_components = self.recepture.recepture_data.get_components_obj()
-        self.list_components = list(filter(lambda x:  isinstance(x, (Pigments, Fillers)), list_components))
+        self.list_components = [c for c in list_components if isinstance(c, (Pigment, Filler))]
         self.additive_obj = None
         self.db = DB()
         self.type = None
@@ -3028,11 +1969,12 @@ class RecountOnMaslo(QtWidgets.QWidget):
 
     def name_changed(self, text):
         if text in self.list_all_pigments:
-            self.new_comp_obj = Pigments(text, "0")
+            self.new_comp_obj = load_component("Pigments", text)
         elif text in self.list_all_fillers:
-            self.new_comp_obj = Fillers(text, "0")
+            self.new_comp_obj = load_component("Fillers", text)
         else:
             self.new_comp_obj = None
+        if self.new_comp_obj is None:
             self.clear()
 
     def count(self):
@@ -3041,33 +1983,17 @@ class RecountOnMaslo(QtWidgets.QWidget):
         else:
             InfoWindow("Укажите название имеющегося компонента", cancel_f=False).exec()
 
-    def collect_comp_obj(self) -> List:
-        checkbox: QtWidgets.QCheckBox
-        list_obj = []
-        for checkbox in self.list_checkbox:
-            if checkbox.isChecked():
-                comp_obj: Fillers or Pigments = checkbox.user_data
-                list_obj.append(comp_obj)
-        return list_obj
+    def collect_comp_obj(self) -> list:
+        return [checkbox.user_data for checkbox in self.list_checkbox if checkbox.isChecked()]
 
     def recount_on_maslo(self):
-        list_comp_obj = self.collect_comp_obj()
-        result = Decimal("0")
-
-        error_f = False
-        for component in list_comp_obj:
-            component: Fillers or Pigments
-            try:
-                result += component.mass * component.maslo / self.new_comp_obj.maslo
-            except Exception:
-                error_f = True
-
-        if error_f:
+        try:
+            amount = tools.replacement_by_oil_absorption(self.collect_comp_obj(), self.new_comp_obj.oil_absorption)
+        except ValueError:
             InfoWindow("Ошибка в расчетах! \nПроверьте в базе правильность маслоемкости \n"
-                       f"у{self.new_comp_obj.name}", cancel_f=False).exec()
-
-        result = normalize_number(result)
-        self.result_e.setText(result)
+                       f"у {self.new_comp_obj.name}", cancel_f=False).exec()
+            return
+        self.result_e.setText(normalize_number(amount))
 
     def clear(self):
         self.result_e.setText("")
@@ -3108,8 +2034,7 @@ class CountReceptureConstant(QtWidgets.QWidget):
         self.verticalLayout.addWidget(label, alignment=QtCore.Qt.AlignmentFlag.AlignCenter)
 
         self.list_curve_ui = CustomListItem(parent=self.list_curve_w)
-        self.list_curve = os.listdir('saves/' + 'Тарировочные_кривые')
-        self.list_curve.remove('params')
+        self.list_curve = paths.list_curves()
         self.list_curve_ui.setFixedWidth(400)
         self.list_curve_ui.clicked.connect(lambda x: self.select_curve(self.list_curve[x.row()]))
         self.list_curve_ui.set_list_elements(self.list_curve)
@@ -3157,7 +2082,7 @@ class CountReceptureConstant(QtWidgets.QWidget):
 
     def drow_graf(self, name_curve):
         try:
-            with SqliteDict('saves/' + 'Тарировочные_кривые' + '/' + name_curve) as mydict:
+            with SqliteDict(paths.curve_path(name_curve)) as mydict:
                 receptures = list(mydict.keys())
 
                 list_of_glass = []
@@ -3207,150 +2132,58 @@ class CountReceptureConstant(QtWidgets.QWidget):
             print(traceback.format_exc())
             InfoWindow('Для построения кривой необходимо минимум 5 точек.', cancel_f=False).exec()
 
-# TODO: Когда-нибудь можно будет переписать это нормально
+    def selected_degree(self, event) -> Decimal:
+        """Степень пигментирования в точке клика на тарировочной кривой."""
+        return Decimal(float(event.xdata)).quantize(Decimal("1.00"), "ROUND_HALF_EVEN")
+
     def onclick(self, event):
+        data = self.recepture.recepture_data
         try:
-            tarir_degree_pigm = Decimal(float(event.xdata)).quantize(Decimal("1.00"), "ROUND_HALF_EVEN")
-            # print(f'tarir_degree_pigm = {tarir_degree_pigm}')
-            tarir_const_nap = tarir_degree_pigm * self.tarir_maslo
-            # print(f'tarir_const_nap = {tarir_const_nap}')
-
-            current_maslo = self.recepture.recepture_data.oil
-            # print(f'current_maslo = {current_maslo}')
-            if current_maslo == 0:
-                InfoWindow("Текущая маслоемкость рецептуры равна 0", cancel_f=False).exec()
-
-            else:
-                new_degree_pigm = tarir_const_nap / current_maslo
-            # print(f'new_degree_pigm = {new_degree_pigm}')
-
-
-            suhoi = self.recepture.recepture_data.suhoi
-
-            mass_pigms = (new_degree_pigm * suhoi) / (Decimal(1) + new_degree_pigm)
-            mass_films = suhoi - mass_pigms  # масса 100% ПО
-            list_new_reactives = []
-            list_new_mass = []
-            list_new_category = []
-            list_add_mass_film = []
-            list_films = []
-
-            # начало расчета пигментов
-            old_all_mass_pigms = Decimal(0)
-            for i in self.recepture.recepture_data.list_of_pigment_objects:
-                old_all_mass_pigms += i.mass
-            for i in self.recepture.recepture_data.list_of_filler_objects:
-                old_all_mass_pigms += i.mass
-            for i in self.recepture.recepture_data.list_of_pigmpast_objects:
-                old_all_mass_pigms += i.mass * i.suhoi_pigm
-
-            for i in self.recepture.recepture_data.list_of_pigment_objects:
-                list_new_reactives.append(i.name)
-                list_new_category.append('Pigments')
-                list_new_mass.append(i.mass * mass_pigms / old_all_mass_pigms)
-            for i in self.recepture.recepture_data.list_of_filler_objects:
-                list_new_reactives.append(i.name)
-                list_new_category.append('Fillers')
-                list_new_mass.append(i.mass * mass_pigms / old_all_mass_pigms)
-            for i in self.recepture.recepture_data.list_of_pigmpast_objects:
-                list_new_reactives.append(i.name)
-                list_new_category.append('PigmPast')
-                list_new_mass.append(i.mass * mass_pigms / old_all_mass_pigms)
-            # конец расчета пигментов
-
-            # начало расчета пленок
-            for i in self.recepture.recepture_data.list_of_pigmpast_objects:  # вычитаем то что уже в пигм пастах
-                mass_films -= i.mass * i.suhoi_film
-
-            old_mass_films = Decimal(0)
-
-            for i in self.recepture.recepture_data.list_of_film_objects:
-                old_mass_films += i.mass * i.suhoi  # сухая масса
-            for i in self.recepture.recepture_data.list_of_additive_objects:
-                if i.type.lower() == 'пластификатор':
-                    old_mass_films += i.mass * i.suhoi  # сухая масса
-
-            for i in self.recepture.recepture_data.list_of_film_objects:
-                list_new_reactives.append(i.name)
-                list_new_category.append('Films')
-                list_films.append(i.name)
-                new_mass_film = i.mass * mass_films / old_mass_films
-                list_new_mass.append(new_mass_film)
-                list_add_mass_film.append(
-                    (old_all_mass_pigms * new_mass_film / mass_pigms) - i.mass)
-
-            for i in self.recepture.recepture_data.list_of_additive_objects:
-                if i.type.lower() == 'пластификатор':
-                    list_new_reactives.append(i.name)
-                    list_films.append(i.name)
-                    list_new_category.append('Additives')
-                    new_mass_film = i.mass * mass_films / old_mass_films
-                    list_new_mass.append(new_mass_film)
-                    list_add_mass_film.append(
-                        (old_all_mass_pigms * new_mass_film / mass_pigms) - i.mass)
-            # конец расчета пленок
-
-            # print(list_films)
-            # print(list_add_mass_film)
-            check_list = []
-            for i in list_add_mass_film:
-                if int(i) > 0:
-                    check_list.append(True)
-                else:
-                    check_list.append(False)
-
-            converted_list_new_mass = list(map(normalize_number, list_new_mass))
-
-            delete_chield(self.verticalLayout_3)
-            label = QtWidgets.QLabel(self.result_w)
-            label.setText("Результат")
-            label.setFont(generate_font(12, bold=True))
-            self.verticalLayout_3.addWidget(label, alignment=QtCore.Qt.AlignmentFlag.AlignCenter)
-
-            w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
-            label = QtWidgets.QLabel(w)
-            label.setText(f'Выбранная СП: {tarir_degree_pigm}')
-            lo.addWidget(label)
-
-            for reactives, mass in zip(list_new_reactives, converted_list_new_mass):
-                w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
-                label = QtWidgets.QLabel(w)
-                label.setText(reactives)
-                lo.addWidget(label)
-
-                result_e = CustomEntry(w, padding=False)
-                result_e.setFixedWidth(75)
-                result_e.setReadOnly(True)
-                result_e.setText(mass)
-                lo.addWidget(result_e)
-
-            if all(check_list):
-                w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
-                label = QtWidgets.QLabel(w)
-                label.setText('Если есть готовый образец исходной рецептуры,\n'
-                              'то вы можете на 100г рецептуры добавить:')
-                lo.addWidget(label)
-
-                converted_list_add_mass_film = list(map(normalize_number, list_add_mass_film))
-                for film, mass in zip(list_films, converted_list_add_mass_film):
-                    w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
-                    label = QtWidgets.QLabel(w)
-                    label.setText(film)
-                    lo.addWidget(label)
-
-                    result_e = CustomEntry(w, padding=False)
-                    result_e.setFixedWidth(75)
-                    result_e.setReadOnly(True)
-                    result_e.setText(mass)
-                    lo.addWidget(result_e)
-
-            spacerItem = QtWidgets.QSpacerItem(20, 40, QtWidgets.QSizePolicy.Policy.Minimum,
-                                                QtWidgets.QSizePolicy.Policy.Expanding)
-            self.verticalLayout_3.addItem(spacerItem)
-
+            degree = self.selected_degree(event)
+            result = tools.curve_recipe(data.components, data.suhoi, data.oil, degree, self.tarir_maslo)
+        except ValueError as e:
+            InfoWindow(str(e), cancel_f=False).exec()
+            return
         except Exception as e:
             logging.error(e, exc_info=True)
-            print(traceback.format_exc())
+            return
+        self.show_result(degree, result)
+
+    def show_result(self, degree, result: tools.CurveRecipe):
+        delete_chield(self.verticalLayout_3)
+        label = QtWidgets.QLabel(self.result_w)
+        label.setText("Результат")
+        label.setFont(generate_font(12, bold=True))
+        self.verticalLayout_3.addWidget(label, alignment=QtCore.Qt.AlignmentFlag.AlignCenter)
+
+        w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
+        label = QtWidgets.QLabel(w)
+        label.setText(f'Выбранная СП: {degree}')
+        lo.addWidget(label)
+        self.add_result_lines(result.lines)
+
+        if result.binder_additions:
+            w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
+            label = QtWidgets.QLabel(w)
+            label.setText('Если есть готовый образец исходной рецептуры,\n'
+                          'то к нему можно добавить:')
+            lo.addWidget(label)
+            self.add_result_lines(result.binder_additions)
+
+        self.verticalLayout_3.addItem(get_v_spacer())
+
+    def add_result_lines(self, lines):
+        for line in lines:
+            w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
+            label = QtWidgets.QLabel(w)
+            label.setText(line.name)
+            lo.addWidget(label)
+
+            result_e = CustomEntry(w, padding=False)
+            result_e.setFixedWidth(75)
+            result_e.setReadOnly(True)
+            result_e.setText(normalize_number(line.mass))
+            lo.addWidget(result_e)
 
 
 class CountReceptureCombo(CountReceptureConstant):
@@ -3387,135 +2220,18 @@ class CountReceptureCombo(CountReceptureConstant):
         self.recepture.count_recepture_combo = None
 
     def onclick(self, event):
+        data = self.recepture.recepture_data
         try:
-            tarir_degree_pigm = Decimal(float(event.xdata)).quantize(Decimal("1.00"), "ROUND_HALF_EVEN")
-            # print('Мы выбрали СП на тарир ' + str(tarir_degree_pigm))
-            # print('Маслоемкость тарировочной кривой ' + str(self.tarir_maslo))
-
-            hiding_pigm = self.recepture.recepture_data.hiding_pigm
-            tarir_hiding_pigm = self.tarir_hiding_pigm
-            suhoi = Decimal(self.goal_suhoi.text().replace(',', '.'))
-            hiding_lkm = Decimal(self.goal_hiding.text().replace(',', '.'))
-
-            # print('Укрывистость пигменты - ' + str(hiding_pigm))
-            mass_pigms = hiding_pigm * Decimal(100) / hiding_lkm
-
-            list_new_reactives = []
-            list_new_mass = []
-            list_new_category = []
-            list_add_mass_film = []
-            list_films = []
-
-            # начало расчета пигментов
-            # mass_pigms — масса только пигментов (без наполнителей), как и в укрывистости пигментов,
-            # поэтому нормируем на массу пигментов исходной рецептуры без наполнителей
-            old_mass_pigms = Decimal(0)
-            for i in self.recepture.recepture_data.list_of_pigment_objects:
-                old_mass_pigms += i.mass
-            for i in self.recepture.recepture_data.list_of_pigmpast_objects:
-                old_mass_pigms += i.mass * i.suhoi_pigm
-
-            maslo_pigm = Decimal(0)
-            for i in self.recepture.recepture_data.list_of_pigment_objects:
-                list_new_reactives.append(i.name)
-                list_new_category.append('Pigments')
-                list_new_mass.append(i.mass * mass_pigms / old_mass_pigms)
-                maslo_pigm += i.mass * i.maslo / old_mass_pigms
-            for i in self.recepture.recepture_data.list_of_pigmpast_objects:
-                list_new_reactives.append(i.name)
-                list_new_category.append('PigmPast')
-                list_new_mass.append(i.mass * mass_pigms / old_mass_pigms)
-                maslo_pigm += i.mass * i.suhoi_pigm * i.maslo / old_mass_pigms
-            # print('Маслоемкость рассчитываемой рецептуры ' + str(maslo_pigm))
-            # check_hiding_pigm = hiding_pigm < tarir_hiding_pigm
-            # check_maslo_pigm = maslo_pigm < self.tarir_maslo
-            # check_philum = maslo_pigm * hiding_pigm < self.tarir_maslo * self.tarir_hiding_pigm
-            tarir_const_nap = tarir_degree_pigm * self.tarir_maslo
-            # print('Константа наполнения по тарир ' + str(tarir_const_nap))
-            # const_nap = tarir_degree_pigm * maslo_pigm
-            # check_const_nap = const_nap < tarir_const_nap
-            new_degree_pigm = tarir_const_nap / maslo_pigm
-
-            # print('требуемая степень пигментирования ' + str(new_degree_pigm))
-            # print('Масса пигментов ' + str(mass_pigms))
-            mass_fillers = ((new_degree_pigm * suhoi) / (Decimal(1) + new_degree_pigm)) - mass_pigms
-            # print('Масса напонителей ' + str(mass_fillers))
-            if len(self.recepture.recepture_data.list_of_filler_objects) == 2:
-                list_new_reactives.append(self.recepture.recepture_data.list_of_filler_objects[0].name)
-                list_new_category.append('Fillers')
-                mass_1_filler = mass_fillers * (maslo_pigm - self.recepture.recepture_data.list_of_filler_objects[1].maslo) / (
-                            self.recepture.recepture_data.list_of_filler_objects[0].maslo - self.recepture.recepture_data.list_of_filler_objects[1].maslo)
-                list_new_mass.append(mass_1_filler)
-
-                list_new_reactives.append(self.recepture.recepture_data.list_of_filler_objects[1].name)
-                list_new_category.append('Fillers')
-                mass_2_filler = mass_fillers - mass_1_filler
-                list_new_mass.append(mass_2_filler)
-            elif len(self.recepture.recepture_data.list_of_filler_objects) == 1:
-                list_new_reactives.append(self.recepture.recepture_data.list_of_filler_objects[0].name)
-                list_new_category.append('Fillers')
-                list_new_mass.append(mass_fillers)
-            else:
-                list_new_reactives.append('Наполнители')
-                list_new_category.append('Fillers')
-                list_new_mass.append(mass_fillers)
-            # конец расчета пигментов и наполнителей
-
-            mass_films = suhoi - mass_pigms - mass_fillers
-            # начало расчета пленок
-            for i in self.recepture.recepture_data.list_of_pigmpast_objects:  # вычитаем то что уже в пигм пастах
-                mass_films -= i.mass * i.suhoi_film
-
-            old_mass_films = Decimal(0)
-            for i in self.recepture.recepture_data.list_of_film_objects:
-                old_mass_films += i.mass * i.suhoi  # сухая масса
-            for i in self.recepture.recepture_data.list_of_additive_objects:
-                if i.type.lower() == 'пластификатор':
-                    old_mass_films += i.mass * i.suhoi  # сухая масса
-
-            for i in self.recepture.recepture_data.list_of_film_objects:
-                list_new_reactives.append(i.name)
-                list_new_category.append('Films')
-                new_mass_film = i.mass * mass_films / old_mass_films
-                list_new_mass.append(new_mass_film)
-
-            for i in self.recepture.recepture_data.list_of_additive_objects:
-                if i.type.lower() == 'пластификатор':
-                    list_new_reactives.append(i.name)
-                    list_new_category.append('Additives')
-                    new_mass_film = i.mass * mass_films / old_mass_films
-                    list_new_mass.append(new_mass_film)
-
-            # конец расчета пленок
-            converted_list_new_mass = list(map(normalize_number, list_new_mass))
-
-            delete_chield(self.verticalLayout_3)
-            label = QtWidgets.QLabel(self.result_w)
-            label.setText("Результат")
-            label.setFont(generate_font(12, bold=True))
-            self.verticalLayout_3.addWidget(label, alignment=QtCore.Qt.AlignmentFlag.AlignCenter)
-
-            w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
-            label = QtWidgets.QLabel(w)
-            label.setText(f'Выбранная СП: {tarir_degree_pigm}')
-            lo.addWidget(label)
-
-            for reactives, mass in zip(list_new_reactives, converted_list_new_mass):
-                w, lo = create_w_lo(self.result_w, self.verticalLayout_3)
-                label = QtWidgets.QLabel(w)
-                label.setText(reactives)
-                lo.addWidget(label)
-
-                result_e = CustomEntry(w, padding=False)
-                result_e.setFixedWidth(75)
-                result_e.setReadOnly(True)
-                result_e.setText(mass)
-                lo.addWidget(result_e)
-
-            self.verticalLayout_3.addItem(get_v_spacer())
+            degree = self.selected_degree(event)
+            result = tools.combined_recipe(data.components, data.hiding_pigm, to_decimal(self.goal_suhoi.text()),
+                                           to_decimal(self.goal_hiding.text()), degree, self.tarir_maslo)
+        except ValueError as e:
+            InfoWindow(str(e), cancel_f=False).exec()
+            return
         except Exception as e:
             logging.error(e, exc_info=True)
-            print(traceback.format_exc())
+            return
+        self.show_result(degree, result)
 
 
 class PhilumWindow(QtWidgets.QWidget):
@@ -3627,12 +2343,11 @@ class SaveAsWindow(QtWidgets.QWidget):
         self.setWindowTitle("Сохранить как")
 
     def get_list_iter(self) -> List[str]:
-        iters = os.listdir('saves/' + self.project)
-        iters.remove('params')
+        iters = paths.list_iterations(self.project)
         return iters
 
     def get_list_recepture(self, iter) -> List[str]:
-        with SqliteDict('saves/' + self.project + '/' + iter) as mydict:
+        with SqliteDict(paths.saves_path(self.project, iter)) as mydict:
             return list(mydict.keys())
 
     def closeEvent(self, event):
@@ -3670,18 +2385,13 @@ class WordExport:
 
 
 
-            dialog = QFileDialog()
-            dialog.setWindowTitle("Выберите папку для сохранения")
-            dialog.setFileMode(QFileDialog.FileMode.Directory)
-            dialog.setOptions(QFileDialog.Option.DontUseNativeDialog)
-            name_for_file = self.name.replace(' ', "_")
-            if dialog.exec():
-                new_file = dialog.selectedFiles()[0]
-                new_file = os.path.join(new_file, f"{name_for_file}.docx")
-            else:
+            folder = QFileDialog.getExistingDirectory(None, "Выберите папку для сохранения")
+            if not folder:
                 return
+            name_for_file = self.name.replace(' ', "_")
+            new_file = os.path.join(folder, f"{name_for_file}.docx")
 
-            doc = docx.Document(os.path.join(BASE_DIR, 'files', 'forma.docx'))
+            doc = docx.Document(paths.resource_path('files', 'forma.docx'))
             # добавляем строки: таблица компонентов (+ строка «Итого»), экспериментальная и расчетная
             for table, rows in ((doc.tables[1], len(self.component_list) + 1),
                                 (doc.tables[2], len(self.experiment_list)),
