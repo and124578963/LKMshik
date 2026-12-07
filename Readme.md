@@ -71,7 +71,7 @@ Settings (`configuration`), the reagent database (`reactives.db`), projects (`sa
 *   All path logic is in `common/paths.py`.
 
 ## Tests
-Calculation tests don't need PyQt5, Windows or the reagent database:
+Calculation tests don't need Qt, Windows or the reagent database:
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest

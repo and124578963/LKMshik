@@ -5,9 +5,9 @@ import traceback
 from decimal import Decimal
 from typing import List
 
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import QStringListModel, Qt, QSize, QEvent
-from PyQt5.QtWidgets import QAbstractItemView, QInputDialog, QLineEdit
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import QStringListModel, Qt, QSize, QEvent
+from PySide6.QtWidgets import QAbstractItemView, QInputDialog, QLineEdit
 from sqlitedict import SqliteDict
 
 from common import paths
@@ -304,7 +304,7 @@ class Projects_Ui(object):
 
 
 class ProjectToolButton(QtWidgets.QPushButton):
-    hover = QtCore.pyqtSignal(str)
+    hover = QtCore.Signal(str)
 
     def __init__(self, parent, _type):
         super(ProjectToolButton, self).__init__(parent=parent)
@@ -553,7 +553,7 @@ class Iteration(QtWidgets.QWidget):
             # test: QtWidgets.QVBoxLayout = event.source()
             # print(test.parentWidget())
             self.setAcceptDrops(True)
-            self.target = self.get_index(event.pos())
+            self.target = self.get_index(event.position().toPoint())
             Iteration.set_drop_false(obj=self)
         else:
             self.target = None
@@ -587,8 +587,8 @@ class Iteration(QtWidgets.QWidget):
     def dropEvent(self, event: QtGui.QMouseEvent):
         # test:QtWidgets.QVBoxLayout = event.source()
         # print(test.parentWidget())
-        if not event.source().geometry().contains(event.pos()):
-            source = self.get_index(event.pos())
+        if not event.source().geometry().contains(event.position().toPoint()):
+            source = self.get_index(event.position().toPoint())
             if source is None:
                 return
             list_obj = self.get_list_obj()
@@ -833,7 +833,7 @@ class Recepture(QtWidgets.QFrame):
 
 
 class AddButtonIteration(QtWidgets.QFrame):
-    hover = QtCore.pyqtSignal(str)
+    hover = QtCore.Signal(str)
 
     def __init__(self, parent, _type):
         super(AddButtonIteration, self).__init__(parent=parent)

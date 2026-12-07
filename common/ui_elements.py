@@ -5,16 +5,16 @@ from typing import List, Tuple
 
 import ncs
 import numpy as np
-from PyQt5 import QtGui, QtCore, QtWidgets
-from PyQt5.QtCore import QStringListModel, QRegularExpression, Qt, QSize, QRect, QModelIndex
-from PyQt5.QtGui import QImage, QFont, QRegularExpressionValidator, QIcon, QColor, QPixmap
-from PyQt5.QtWidgets import QAbstractItemView, QCompleter, QColorDialog
+from PySide6 import QtGui, QtCore, QtWidgets
+from PySide6.QtCore import QStringListModel, QRegularExpression, Qt, QSize, QRect, QModelIndex
+from PySide6.QtGui import QImage, QFont, QRegularExpressionValidator, QIcon, QColor, QPixmap
+from PySide6.QtWidgets import QAbstractItemView, QCompleter, QColorDialog
 
 import sys
 import matplotlib
 
 matplotlib.use('QtAgg')
-from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from scipy.optimize import curve_fit
 from calc import color as color_kit
@@ -26,7 +26,7 @@ from common import paths
 BASE_DIR = paths.resource_dir().as_posix()
 
 class HoverableButton(QtWidgets.QPushButton):
-    hover = QtCore.pyqtSignal(str)
+    hover = QtCore.Signal(str)
 
     def __init__(self, parent, _type, size):
         super(HoverableButton, self).__init__(parent=parent)
@@ -113,7 +113,7 @@ class HoverableButton(QtWidgets.QPushButton):
 
 
 class DragHoverableButton(QtWidgets.QLabel):
-    hover = QtCore.pyqtSignal(str)
+    hover = QtCore.Signal(str)
     def __init__(self, parent, _type, size, move_area_obj):
         super(DragHoverableButton, self).__init__(parent)
         self.move_area_obj = move_area_obj

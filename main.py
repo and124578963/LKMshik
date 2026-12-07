@@ -4,8 +4,8 @@ import os
 import shutil
 import sys
 
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtWidgets import QApplication, QMainWindow
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtWidgets import QApplication, QMainWindow
 
 from common import paths
 
@@ -37,7 +37,7 @@ class MainWindow(QMainWindow):
         open_data.triggered.connect(
             lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(paths.user_data_dir()))))
         quit_action = file_menu.addAction("Выход")
-        quit_action.setMenuRole(QtWidgets.QAction.MenuRole.QuitRole)
+        quit_action.setMenuRole(QtGui.QAction.MenuRole.QuitRole)
         quit_action.setShortcut(QtGui.QKeySequence(QtGui.QKeySequence.StandardKey.Quit))
         quit_action.triggered.connect(self.close)
 
@@ -62,7 +62,7 @@ class MainWindow(QMainWindow):
 
         help_menu = menu_bar.addMenu("Справка")
         about = help_menu.addAction("О программе ЛКМщик")
-        about.setMenuRole(QtWidgets.QAction.MenuRole.AboutRole)
+        about.setMenuRole(QtGui.QAction.MenuRole.AboutRole)
         about.triggered.connect(self.show_about)
         site = help_menu.addAction("Сайт лкмщик.рф")
         site.triggered.connect(lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl("https://лкмщик.рф")))
@@ -148,10 +148,8 @@ def prepare_environment():
 
 
 def create_application(argv) -> QApplication:
-    # HiDPI: масштабирование интерфейса и чёткие картинки на Retina / 150% в Windows.
+    # HiDPI в Qt 6 включён всегда; задаём только политику округления масштаба.
     # Атрибуты нужно задать до создания QApplication.
-    QApplication.setAttribute(QtCore.Qt.ApplicationAttribute.AA_EnableHighDpiScaling, True)
-    QApplication.setAttribute(QtCore.Qt.ApplicationAttribute.AA_UseHighDpiPixmaps, True)
     if hasattr(QtGui.QGuiApplication, "setHighDpiScaleFactorRoundingPolicy"):
         # Дробные масштабы (125%, 150%) без округления до 2x
         QtGui.QGuiApplication.setHighDpiScaleFactorRoundingPolicy(

@@ -5,7 +5,7 @@ import datetime
 from urllib.request import urlopen
 
 import requests
-from PyQt5 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from common.secrets import Secrets
 from common.settings import update_config_param, get_config_param, is_user_created

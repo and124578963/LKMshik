@@ -1,10 +1,10 @@
 import os
 import webbrowser
 
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import QRegularExpression
-from PyQt5.QtGui import QColor, QIcon, QRegularExpressionValidator
-from PyQt5.QtWidgets import QWidget, QGridLayout, QFileDialog, QColorDialog
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import QRegularExpression
+from PySide6.QtGui import QColor, QIcon, QRegularExpressionValidator
+from PySide6.QtWidgets import QWidget, QGridLayout, QFileDialog, QColorDialog
 
 from common import paths
 from common.ui_elements import generate_color, CustomEntry, CustomCombobox, ColorButton, set_window_icon, create_w_lo, \

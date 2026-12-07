@@ -8,9 +8,9 @@ from textwrap import wrap
 import docx
 
 import numpy as np
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import Qt, QSize
-from PyQt5.QtWidgets import QCompleter, QFileDialog
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtWidgets import QCompleter, QFileDialog
 from sqlitedict import SqliteDict
 
 from common.ui_elements import HoverableButton, MenuButton, ColorButton, CustomMenu, CustomRadioBtn, generate_color, \
@@ -34,6 +34,10 @@ BASE_DIR = str(paths.resource_dir())
 
 
 class ReceptureWindow(QtWidgets.QWidget):
+
+    def refresh_project_window(self):
+        if self.project_window is not None:
+            self.project_window.select_project(self.project)
 
     def __init__(self, project_name: str, iter_name: str, name: str, project_window=None, is_new=False):
         super(ReceptureWindow, self).__init__()
@@ -594,7 +598,7 @@ class ReceptureWindow(QtWidgets.QWidget):
             self.recepture_data.save()
             self.saved_f = True
             self.setWindowTitle(f"{self.project} - {self.iter} - {self.name}")
-            self.project_window.select_project(self.project)
+            self.refresh_project_window()
 
     def save_as(self, iter, new_name):
         self.name_recepture.setText(new_name)
@@ -604,7 +608,7 @@ class ReceptureWindow(QtWidgets.QWidget):
         self.recepture_data.save(save_as=(iter, new_name))
         self.saved_f = True
         self.setWindowTitle(f"{self.project} - {self.iter} - {self.name}")
-        self.project_window.select_project(self.project)
+        self.refresh_project_window()
 
     def save_word(self):
         self.collect_rows_data()
@@ -619,7 +623,7 @@ class ReceptureWindow(QtWidgets.QWidget):
         if InfoWindow(f"Вы уверены, что хотите удалить \nрецептуру: {self.name}").exec():
             self.recepture_data.delete()
             self.closeEvent(None)
-            self.project_window.select_project(self.project)
+            self.refresh_project_window()
             self.destroy()
 
     def count_mass(self, collected=False):
@@ -1143,7 +1147,7 @@ class Ui_Component(QtWidgets.QWidget):
     def mousePressEvent(self, event: QtGui.QMouseEvent):
         if event.button() == Qt.MouseButton.LeftButton:
             self.setAcceptDrops(True)
-            self.target = self.get_index(event.pos())
+            self.target = self.get_index(event.position().toPoint())
             Ui_Component.set_drop_false(obj=self)
         else:
             self.target = None
@@ -1157,7 +1161,7 @@ class Ui_Component(QtWidgets.QWidget):
             mimedata.setImageData(pix)
             drag.setMimeData(mimedata)
             drag.setPixmap(pix)
-            # drag.setHotSpot(event.pos())
+            # drag.setHotSpot(event.position().toPoint())
             drag.exec()
 
     def mouseReleaseEvent(self, event):
@@ -1171,8 +1175,8 @@ class Ui_Component(QtWidgets.QWidget):
             event.ignore()
 
     def dropEvent(self, event: QtGui.QMouseEvent):
-        if not event.source().geometry().contains(event.pos()):
-            source = self.get_index(event.pos())
+        if not event.source().geometry().contains(event.position().toPoint()):
+            source = self.get_index(event.position().toPoint())
             if source is None:
                 return
             list_obj = self.get_list_obj()
@@ -1634,6 +1638,7 @@ class CountAdditiveWindow(QtWidgets.QWidget):
 
 
 class CountHardenerWindow(QtWidgets.QWidget):
+    hardener_obj = None  # выбранный отвердитель; None — пока не выбран
     def __init__(self, parent: ReceptureWindow):
         super(CountHardenerWindow, self).__init__()
         set_window_icon(self)
@@ -1841,6 +1846,7 @@ class CountHardenerWindow(QtWidgets.QWidget):
 
 
 class RecountOnMaslo(QtWidgets.QWidget):
+    new_comp_obj = None  # новый пигмент/наполнитель; None — пока не выбран
     def __init__(self, parent: ReceptureWindow):
         super(RecountOnMaslo, self).__init__()
         set_window_icon(self)

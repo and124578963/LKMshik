@@ -1,9 +1,9 @@
 import os
 
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import QSize, Qt, QAbstractTableModel, QSortFilterProxyModel
-from PyQt5.QtGui import QIcon
-from PyQt5.QtWidgets import QWidget, QDialog, QFileDialog
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import QSize, Qt, QAbstractTableModel, QSortFilterProxyModel
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QWidget, QDialog, QFileDialog
 
 from common import paths
 from common.ui_elements import generate_color, generate_font, qss_pt, set_window_icon, create_w_lo, fix_tab_bg
@@ -546,11 +546,11 @@ class SwitchGlobalButton(QtWidgets.QPushButton):
         self.setFont(generate_font(16))
         self.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.PointingHandCursor))
         # label_icon = QtWidgets.QLabel()
-        # label_icon.setAttribute(QtCore.Qt.WA_TranslucentBackground)
-        # label_icon.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        # label_icon.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        # label_icon.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         # lay = QtWidgets.QHBoxLayout(self)
         # lay.setContentsMargins(0, 0, 0, 0)
-        # lay.addWidget(label_icon, alignment=QtCore.Qt.AlignRight)
+        # lay.addWidget(label_icon, alignment=QtCore.Qt.AlignmentFlag.AlignRight)
         # label_icon.setPixmap(QtGui.QIcon("images/arrow-left.png").pixmap(QSize(16,16)))
         # self.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
         # self.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
