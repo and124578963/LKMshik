@@ -95,20 +95,55 @@ def test_insert_update_delete(db, db_path):
     assert count(db_path, "Solvents", "name = ?", ("Тест 2",)) == 0
 
 
-def test_insert_data_adds_note(db, db_path):
-    assert db.insert_data("Fillers", "code, name", ["F1", "Мел тест"])
-    with sqlite3.connect(db_path) as conn:
-        assert conn.execute("SELECT note FROM Fillers WHERE name='Мел тест'").fetchone() == (" ",)
+def test_import_rows_is_one_transaction(db, db_path):
+    before = count(db_path, "Fillers")
+    skipped = db.import_rows("Fillers", "code, name", [["F1", "Мел тест"], ["F1", "Дубль шифра"], ["F2", "Мел 2"]])
+    assert skipped == [1]
+    assert count(db_path, "Fillers") == before + 2
+    # ошибка в середине откатывает весь импорт
     with pytest.raises(ValueError):
-        db.insert_data("Fillers", "code, name", ["F2", "Мел 2", "лишнее"])
+        db.import_rows("Fillers", "code, name", [["F3", "Мел 3"], ["F4", "Мел 4", "лишнее"]])
+    assert count(db_path, "Fillers", "name = ?", ("Мел 3",)) == 0
 
 
-def test_update_record_not_unique_raises(db, db_path):
+def test_update_warehouses_all_or_nothing(db, db_path):
+    db.update_warehouses([("Solvents", "о-ксилол", "7")])  # регистр не важен (C-03)
+    assert db.get_info_reactive("Solvents", "О-Ксилол", "warehouse") == [["7"]]
+    with pytest.raises(LookupError):
+        db.update_warehouses([("Solvents", "О-Ксилол", "1"), ("Solvents", "Нет такого", "1")])
+    assert db.get_info_reactive("Solvents", "О-Ксилол", "warehouse") == [["7"]]
+
+
+def test_insert_data_glob_one_transaction(db, db_path, tmp_path):
+    glob = Path(paths.global_database_path())
+    with sqlite3.connect(glob) as conn:
+        conn.execute("CREATE TABLE Solvents (name TEXT, provider TEXT, note TEXT)")
+        conn.execute("CREATE TABLE Producer (provider TEXT, manager TEXT, phone TEXT, site TEXT, email TEXT,"
+                     " note TEXT)")
+        conn.execute("INSERT INTO Solvents VALUES ('Глоб', 'Новый пост', 'заметка'), ('О-Ксилол', 'Новый пост', '')")
+        conn.execute("INSERT INTO Producer VALUES ('Новый пост', 'М', '', '', '', '')")
+    producers = count(db_path, "Producer")
+    # название занято → ни компонента, ни поставщика
+    assert db.insert_data_glob("Solvents", "code, name", "О-Ксилол", ["G2", "О-Ксилол"]) is False
+    assert count(db_path, "Producer") == producers
+    assert db.insert_data_glob("Solvents", "code, name", "Глоб", ["G1", "Глоб"]) is True
+    assert count(db_path, "Producer") == producers + 1
+    assert db.get_info_reactive("Solvents", "Глоб", "note") == [["заметка"]]
+
+
+def test_migration_fixes_typos_once(db_path):
     with sqlite3.connect(db_path) as conn:
-        row_id = conn.execute("SELECT id FROM Solvents WHERE name='www'").fetchone()[0]
-    with pytest.raises(ValueError):
-        db.update_record("Solvents", "code=?, name=?", row_id, ["S001", "www"])
-    db.update_record("Solvents", "code=?, name=?", row_id, ["qweq", "www2"])
+        conn.execute("PRAGMA user_version = 0")
+        conn.execute("UPDATE Solvents SET type = 'Ароматическй' WHERE name = 'О-Ксилол'")
+    DB().load_reactives("Solvents", "name")
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == database.SCHEMA_VERSION
+        assert conn.execute("SELECT type FROM Solvents WHERE name = 'О-Ксилол'").fetchone() == ("Ароматический",)
+
+
+def test_update_record_not_unique(db, db_path):
+    assert not db.new_update_record("Solvents", "code=?, name=?", "www", ["S001", "www"])
+    assert db.new_update_record("Solvents", "code=?, name=?", "www", ["qweq", "www2"])
     assert count(db_path, "Solvents", "name = ?", ("www2",)) == 1
 
 
@@ -125,8 +160,8 @@ def test_connections_closed_and_errors_propagate(db, monkeypatch):
     db.load_reactives("Solvents", "name")
     with pytest.raises(ValueError):
         db.load_reactives("Solvents", "nope")
-    with pytest.raises(IndexError):
-        db.default_data("Solvents", "name", "1 OR 1")  # это значение, а не SQL: записи нет
+    with pytest.raises(LookupError):
+        db.new_update_record("Solvents", "name = ?", "1 OR 1", ["x"])  # это значение, а не SQL: записи нет
     for conn in opened:
         with pytest.raises(sqlite3.ProgrammingError):
             conn.execute("SELECT 1")  # соединение закрыто
@@ -196,3 +231,15 @@ def test_update_reactives_base_rejects_garbage(db_path):
             DB(global_check=True).update_reactives_base()
     assert target.read_bytes() == b"old"  # текущая база не тронута
     assert [p.name for p in target.parent.iterdir() if p.name.endswith(".part")] == []
+
+
+def test_update_reactives_base_never_touches_own_db(db_path, tmp_path):
+    """C-47: преобразование идёт в скачанном файле, а не в базе, к которой подключён DB()."""
+    export = tmp_path / "export.db"
+    _make_global_export(export)
+    DB().load_reactives("Solvents", "name")  # миграция своей базы уже выполнена
+    before = db_path.read_bytes()
+    with patch.object(urllib.request, "urlopen", lambda url, timeout=None: FakeResponse(export.read_bytes())):
+        DB().update_reactives_base()
+    assert db_path.read_bytes() == before
+    assert DB(global_check=True).load_reactives("Solvents", "provider") == [("Пост",)]

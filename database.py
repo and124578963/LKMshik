@@ -11,6 +11,13 @@
 
 Нарушение — :class:`ValueError`. Ошибки SQLite пробрасываются вызывающему (как и раньше,
 только теперь с исходным исключением), соединение всегда закрывается, транзакция откатывается.
+
+Транзакции (C-44): один публичный метод = одно соединение = одна транзакция. Многошаговые
+операции — :meth:`DB.update_warehouses` (списание остатков), :meth:`DB.import_rows` (импорт),
+:meth:`DB.insert_data_glob` (компонент + поставщик) — либо выполняются целиком, либо откатываются.
+
+Миграции своей базы (``PRAGMA user_version``, см. :func:`migrate`): выполняются один раз при
+первом открытии файла этой версией программы.
 """
 import logging
 import os
@@ -22,8 +29,7 @@ from functools import wraps
 from pathlib import Path
 
 from common import paths
-from common.secrets import Secrets
-from common.settings import ENCRYPT_REACTIVES, get_database_path
+from common.settings import get_database_path
 
 # Таблицы базы компонентов (каноническое написание).
 TABLES = ('Solvents', 'Pigments', 'PigmPast', 'Fillers', 'Films', 'Additives', 'Hardener', 'Producer')
@@ -45,6 +51,38 @@ _IDENT_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 _WHERE_TOKEN_RE = re.compile(r'\s*(\?|\(|\)|<>|!=|=|[A-Za-z_][A-Za-z0-9_]*)')
 _WHERE_KEYWORDS = {'AND', 'OR', 'NOT', 'LIKE', 'IS', 'NULL'}
 _WHERE_FUNCTIONS = {'LOWER', 'DECODE'}
+
+
+# Версия схемы своей базы (PRAGMA user_version) и миграции к ней.
+SCHEMA_VERSION = 1
+# Значения списков с опечатками (C-49): (таблица, столбец, было, стало)
+_VALUE_FIXES = (
+    ('Solvents', 'type', 'Ароматическй', 'Ароматический'),
+    ('Fillers', 'form', 'Сферическа', 'Сферическая'),
+    ('Films', 'type', 'Изоционат', 'Изоцианат'),
+)
+
+
+def migrate(conn: sqlite3.Connection) -> int:
+    """Довести свою базу до :data:`SCHEMA_VERSION` (одна транзакция). Возвращает старую версию.
+
+    1: исправить сохранённые значения списков с опечатками (``_VALUE_FIXES``).
+    """
+    version = conn.execute('PRAGMA user_version').fetchone()[0]
+    if version >= SCHEMA_VERSION:
+        return version
+    with conn:
+        if version < 1:
+            tables = {r[0].lower() for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table, column, old, new in _VALUE_FIXES:
+                if table.lower() not in tables:
+                    continue
+                columns = {r[1].lower() for r in conn.execute(f'PRAGMA table_info("{table}")')}
+                if column in columns:
+                    conn.execute(f'UPDATE {table} SET {column} = ? WHERE {column} = ?', (new, old))
+        conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+    logging.info('База компонентов обновлена до версии %s (была %s)', SCHEMA_VERSION, version)
+    return version
 
 
 def check_table(group: str) -> str:
@@ -111,6 +149,12 @@ class DB:
         conn = sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=10)
         conn.create_function('LOWER', 1, self.sqlite_lower)
         conn.create_function('DECODE', 1, self.sqlite_decode)
+        if path != Path(paths.global_database_path()).absolute():
+            try:
+                migrate(conn)
+            except Exception:
+                conn.close()
+                raise
         return conn
 
     # ------------------------------------------------ проверка идентификаторов
@@ -173,39 +217,23 @@ class DB:
             raise ValueError(f'Недопустимое условие: {clause!r}')
         return ' '.join(tokens)
 
-    # ------------------------------------------------------------ шифрование
-    # Обёртки сохранены ради совместимости; реализация — common.secrets.
+    # ------------------------------------------------------------ строки
+    # Значения в базе хранятся открытым текстом (шифрование компонентов так и не было включено,
+    # C-46). DECODE оставлена как SQL-функция-тождество: её используют условия поиска в окнах.
 
-    def transform_password(self, password_str):
-        return Secrets.transform_password(password_str)
+    @staticmethod
+    def _rows(rows) -> list:
+        """Строки выборки своей базы — списками (как ожидают окна)."""
+        return [list(row) for row in rows]
 
-    def symmetric_encrypt(self, message, key):
-        return Secrets().symmetric_encrypt(message, key)
-
-    def symmetric_decrypt(self, encr_message, key):
-        return Secrets().symmetric_decrypt(encr_message, key)
-
-    def _encode(self, value):
-        if ENCRYPT_REACTIVES:
-            return self.symmetric_encrypt(str(value).encode(), Secrets.password)
-        return value
-
-    def _decode(self, value):
-        if ENCRYPT_REACTIVES and not isinstance(value, int) and value is not None:
-            return self.symmetric_decrypt(bytes(value), Secrets.password).decode()
-        return value
-
-    def _decode_rows(self, rows) -> list:
-        return [[self._decode(v) for v in row] for row in rows]
-
-    def sqlite_lower(self, value_):
+    @staticmethod
+    def sqlite_lower(value_):
         if value_ is None:
             value_ = ""
         return str(value_).lower()
 
-    def sqlite_decode(self, value_):
-        if ENCRYPT_REACTIVES and value_ is not None:
-            return self.symmetric_decrypt(bytes(value_), Secrets.password).decode()
+    @staticmethod
+    def sqlite_decode(value_):
         return value_
 
     # ------------------------------------------------------------ чтение
@@ -217,16 +245,7 @@ class DB:
         fetchall = self.c.fetchall()
         if self.global_check:
             return fetchall
-        return self._decode_rows(fetchall)
-
-    @connect_db_decorator
-    def default_data(self, group, name_params, id):
-        table = check_table(group)
-        self.c.execute(f'SELECT {self._columns_sql(table, name_params)} FROM {table} WHERE ID = ?', (id,))
-        fetchall = self.c.fetchall()[0]
-        if self.global_check:
-            return fetchall
-        return [item if item == ' ' else self._decode(item) for item in fetchall]
+        return self._rows(fetchall)
 
     @connect_db_decorator
     def search_records(self, columns, group, search, requests):
@@ -237,13 +256,13 @@ class DB:
         fetchall = self.c.fetchall()
         if self.global_check:
             return fetchall
-        return self._decode_rows(fetchall)
+        return self._rows(fetchall)
 
     @connect_db_decorator
     def check_group_reactives(self, group, search1):
         table = check_table(group)
         self.c.execute(f'SELECT Name FROM {table} WHERE LOWER(DECODE(Name)) LIKE LOWER(?)', [search1])
-        return self._decode_rows(self.c.fetchall())
+        return self._rows(self.c.fetchall())
 
     @connect_db_decorator
     def search(self, search):
@@ -251,49 +270,61 @@ class DB:
         sql = ' UNION '.join(f'SELECT Name FROM {t} WHERE LOWER(DECODE(Name)) LIKE ?' for t in
                              ('Solvents', 'Pigments', 'Fillers', 'Films', 'Additives', 'PigmPast', 'Hardener'))
         self.c.execute(sql, [search] * 7)
-        return [row[0] for row in self._decode_rows(self.c.fetchall())]
+        return [row[0] for row in self._rows(self.c.fetchall())]
 
     @connect_db_decorator
     def get_info_reactive(self, group, name, values):
         table = check_table(group)
         self.c.execute(f'SELECT {self._columns_sql(table, values)} FROM {table} '
                        f'WHERE LOWER(DECODE(Name)) LIKE LOWER(?)', [name])
-        return self._decode_rows(self.c.fetchall())
+        return self._rows(self.c.fetchall())
 
     # ------------------------------------------------------------ запись
 
     def _placeholders(self, n: int) -> str:
         return ', '.join('?' * n)
 
-    @connect_db_decorator
-    def insert_data(self, group: str, name_params: list, args: list):
-        table = check_table(group)
-        if not self.check_unique(args[0:2], table):
-            return False
-        columns = self._columns(table, _split_columns(name_params) + ['note'])
-        values = [self._encode(i) for i in args] + [self._encode(' ')]
+    def _insert(self, table: str, columns: list, values: list) -> None:
         if len(columns) != len(values):
             raise ValueError('Число столбцов не совпадает с числом значений')
         self.c.execute(f'INSERT INTO {table} ({", ".join(columns)}) VALUES ({self._placeholders(len(values))})',
-                       values)
+                       list(values))
+
+    @connect_db_decorator
+    def new_insert_data(self, group: str, name_params: str, args: list):
+        """Добавить компонент (поставщика). False — шифр/название уже заняты."""
+        table = check_table(group)
+        if not self.check_unique(list(args[0:2]), table):
+            return False
+        self._insert(table, self._columns(table, name_params), args)
         self.conn.commit()
         return True
 
     @connect_db_decorator
-    def new_insert_data(self, group: str, name_params: str, args: list):
+    def import_rows(self, group: str, name_params: str, rows) -> list:
+        """Импорт строк одной транзакцией (C-44).
+
+        Строки с занятым шифром/названием пропускаются; возвращается список их номеров (с 0).
+        Ошибка SQL или неверное число значений откатывает **весь** импорт и пробрасывается.
+        """
         table = check_table(group)
-        if not self.check_unique(args[0:2], table):
-            return False
         columns = self._columns(table, name_params)
-        if len(columns) != len(args):
-            raise ValueError('Число столбцов не совпадает с числом значений')
-        self.c.execute(f'INSERT INTO {table} ({", ".join(columns)}) VALUES ({self._placeholders(len(args))})',
-                       list(args))
+        skipped = []
+        for i, args in enumerate(rows):
+            args = list(args)
+            if not self.check_unique(list(args[0:2]), table):
+                skipped.append(i)
+                continue
+            self._insert(table, columns, args)
         self.conn.commit()
-        return True
+        return skipped
 
     def insert_data_glob(self, group, name_params, id, args):
-        """Скопировать компонент из общей базы в свою (вместе с поставщиком, если его нет)."""
+        """Скопировать компонент из общей базы в свою вместе с поставщиком, если его нет.
+
+        Поставщик и компонент добавляются одной транзакцией: если компонент добавить нельзя
+        (занято название или ошибка), поставщик тоже не появляется.
+        """
         table = check_table(group)
         conn_global = self._connect(paths.global_database_path())
         try:
@@ -303,7 +334,12 @@ class DB:
                 self.conn = conn
                 self.c = conn.cursor()
                 try:
-                    return self._insert_data_glob(table, name_params, id, args, c_global)
+                    result = self._insert_data_glob(table, name_params, id, args, c_global)
+                    if result:
+                        conn.commit()
+                    else:
+                        conn.rollback()
+                    return result
                 except Exception:
                     conn.rollback()
                     logging.error('Ошибка копирования из общей базы', exc_info=True)
@@ -317,30 +353,25 @@ class DB:
             conn_global.close()
 
     def _insert_data_glob(self, table, name_params, id, args, c_global):
+        """Без commit: транзакцию завершает :meth:`insert_data_glob`."""
         c_global.execute(f'SELECT provider FROM {table} WHERE name = ?', (id,))
         name = c_global.fetchall()
         producer_cols = 'provider, manager, phone, site, email, note'
-        c_global.execute(f'SELECT {producer_cols} FROM Producer WHERE provider = ?', (name[0][0],))
-        company_info = c_global.fetchall()
+        company_info = []
+        if name:
+            c_global.execute(f'SELECT {producer_cols} FROM Producer WHERE provider = ?', (name[0][0],))
+            company_info = c_global.fetchall()
         if table != 'Producer' and company_info:
-            company_info_for_check = [company_info[0][0], company_info[0][1]]
-            if self.check_unique(company_info_for_check, 'Producer'):
-                values = [self._encode(info) for info in company_info[0]]
-                self.c.execute(f'INSERT INTO Producer ({producer_cols}) VALUES ({self._placeholders(6)})', values)
-                self.conn.commit()
+            if self.check_unique([company_info[0][0], company_info[0][1]], 'Producer'):
+                self._insert('Producer', _split_columns(producer_cols), list(company_info[0]))
 
-        if not self.check_unique(args[0:2], table):
+        if not self.check_unique(list(args[0:2]), table):
             return False
-        values = [self._encode(i) for i in args]
+        values = list(args)
         c_global.execute(f'SELECT note FROM {table} WHERE name = ?', (id,))
         notes = c_global.fetchone()
-        values.append(self._encode(notes[0] if notes else ' '))
-        columns = self._columns(table, _split_columns(name_params) + ['note'])
-        if len(columns) != len(values):
-            raise ValueError('Число столбцов не совпадает с числом значений')
-        self.c.execute(f'INSERT INTO {table} ({", ".join(columns)}) VALUES ({self._placeholders(len(values))})',
-                       values)
-        self.conn.commit()
+        values.append(notes[0] if notes else ' ')
+        self._insert(table, self._columns(table, _split_columns(name_params) + ['note']), values)
         return True
 
     def _check_update_unique(self, table, args, where_column, id):
@@ -351,7 +382,7 @@ class DB:
             fetched = self.c.fetchone()
             if fetched is None:
                 raise LookupError(f'Запись {id!r} не найдена в {table}')
-            old = [str(self._decode(i) or '') for i in fetched]
+            old = [str(i or '') for i in fetched]
             same_code = code_name[0] == old[0].lower() or code_name[0] in ('', ' ')
             same_name = code_name[1] == old[1].lower()
             if same_code and same_name:
@@ -365,55 +396,48 @@ class DB:
         fetched = self.c.fetchone()
         if fetched is None:
             raise LookupError(f'Запись {id!r} не найдена в {table}')
-        if args[0].lower() == str(self._decode(fetched[0]) or '').lower():
+        if args[0].lower() == str(fetched[0] or '').lower():
             return True
         return self.check_unique(list(args[0:2]), table)
 
     @connect_db_decorator
-    def update_record(self, group, params, id, args):
-        table = check_table(group)
-        if not self._check_update_unique(table, args, 'id', id):
-            raise ValueError('Название или шифр неуникальны')
-        set_sql = self._set_sql(table, params)
-        values = [self._encode(i) for i in args]
-        self.listargs = [*values, id]
-        self.c.execute(f'UPDATE {table} SET {set_sql} WHERE ID=?', self.listargs)
-        self.conn.commit()
-
-    @connect_db_decorator
     def new_update_record(self, group, params, id, args):
+        """Изменить компонент (по названию) или поставщика (по provider). False — неуникально."""
         table = check_table(group)
         key_column = 'provider' if table == 'Producer' else 'name'
         if not self._check_update_unique(table, args, key_column, id):
             return False
         set_sql = self._set_sql(table, params)
-        values = [self._encode(i) for i in args]
-        self.listargs = [*values, id]
-        self.c.execute(f'UPDATE {table} SET {set_sql} WHERE {key_column}=?', self.listargs)
+        self.c.execute(f'UPDATE {table} SET {set_sql} WHERE {key_column}=?', [*args, id])
         self.conn.commit()
         return True
 
     @connect_db_decorator
     def delete_records(self, group, name):
         table = check_table(group)
-        # NB: для поставщиков вызывающий код передаёт значение столбца manager (newReactives.py).
+        # NB: для поставщиков вызывающий код передаёт значение столбца manager (newReactives.py, C-32).
         column = 'NAME' if table != 'Producer' else 'manager'
         self.c.execute(f'DELETE FROM {table} WHERE {column}=?', (name,))
         self.conn.commit()
 
     @connect_db_decorator
-    def insert_note(self, group, id, note):
+    def update_warehouse(self, group, name, warehouse):
         table = check_table(group)
-        note = note.rstrip('\n')
-        if not self.global_check:
-            note = self._encode(note)
-        self.c.execute(f'UPDATE {table} SET note=? WHERE ID=?', [note, id])
+        self.c.execute(f'UPDATE {table} SET warehouse=? WHERE name=?', (warehouse, name))
         self.conn.commit()
 
     @connect_db_decorator
-    def update_warehouse(self, group, name, warehouse):
-        table = check_table(group)
-        self.c.execute(f'UPDATE {table} SET warehouse=? WHERE DECODE(name)=?', (self._encode(warehouse), name))
+    def update_warehouses(self, items) -> None:
+        """Записать остатки нескольких компонентов одной транзакцией (списание, C-03/C-44).
+
+        ``items`` — тройки ``(категория, название, остаток)``. Название сравнивается без учёта
+        регистра; если какой-то компонент не найден — LookupError и ничего не меняется.
+        """
+        for group, name, warehouse in items:
+            table = check_table(group)
+            self.c.execute(f'UPDATE {table} SET warehouse=? WHERE LOWER(name)=LOWER(?)', (warehouse, name))
+            if self.c.rowcount == 0:
+                raise LookupError(f'Компонент «{name}» не найден в {table}')
         self.conn.commit()
 
     # ------------------------------------------------------------ уникальность
@@ -452,30 +476,30 @@ class DB:
     def update_reactives_base(self):
         """Скачать общую базу компонентов и привести её таблицы к формату приложения.
 
-        Скачивание — во временный файл с тайм-аутом; файл проверяется и только потом
+        Скачивание — во временный файл с тайм-аутом; файл проверяется и **преобразуется во
+        временном файле** (C-47: раньше ALTER TABLE выполнялся в той базе, к которой подключён
+        объект, — при ``global_check=False`` это была своя база пользователя), и только потом
         атомарно заменяет текущий. Ошибка сети/формата — исключение, текущая база не трогается.
         """
-        target = paths.global_database_path()
-        _download_global_base(target)
-        self._convert_global_base()
+        _download_global_base(paths.global_database_path(), prepare=_convert_global_base)
 
-    @connect_db_decorator
-    def _convert_global_base(self):
-        for new, old in zip(_GLOBAL_NEW_TABLES, _GLOBAL_OLD_TABLES):
-            self.c.execute(f'ALTER TABLE {old} RENAME TO {new}')
-            if new != 'Producer':
-                self.c.execute(f'ALTER TABLE {new} ADD COLUMN Provider text')
-        self.conn.commit()
 
-        for table in _GLOBAL_NEW_TABLES[:7]:
-            self.c.execute(f'SELECT id, provider_id FROM {table}')
-            for data_id_reactive, data_id_producer in self.c.fetchall():
-                self.c.execute('SELECT provider FROM Producer WHERE id = ?', (data_id_producer,))
-                row = self.c.fetchone()
-                if row is not None:
-                    self.c.execute(f'UPDATE {table} SET provider = ? WHERE id = ?', (row[0], data_id_reactive))
-        self.c.execute('DELETE FROM Producer WHERE active = 0')
-        self.conn.commit()
+def _convert_global_base(path: str) -> None:
+    """Переименовать таблицы выгрузки сайта в таблицы приложения (одна транзакция)."""
+    conn = sqlite3.connect(Path(path).absolute().as_uri() + '?mode=rw', uri=True)
+    try:
+        with conn:  # commit или rollback
+            for new, old in zip(_GLOBAL_NEW_TABLES, _GLOBAL_OLD_TABLES):
+                conn.execute(f'ALTER TABLE {old} RENAME TO {new}')
+                if new != 'Producer':
+                    conn.execute(f'ALTER TABLE {new} ADD COLUMN Provider text')
+            for table in _GLOBAL_NEW_TABLES[:7]:
+                conn.execute(f'UPDATE {table} SET provider = '
+                             f'(SELECT p.provider FROM Producer p WHERE p.id = {table}.provider_id) '
+                             f'WHERE provider_id IN (SELECT id FROM Producer)')
+            conn.execute('DELETE FROM Producer WHERE active = 0')
+    finally:
+        conn.close()
 
 
 def _validate_global_base(path: str) -> None:
@@ -492,8 +516,9 @@ def _validate_global_base(path: str) -> None:
         raise ValueError(f'В скачанной базе нет таблиц: {", ".join(missing)}')
 
 
-def _download_global_base(target: str, urls=GLOBAL_BASE_URLS, timeout=NETWORK_TIMEOUT) -> str:
-    """Скачать общую базу в ``target`` (атомарно). Возвращает URL, с которого скачано."""
+def _download_global_base(target: str, urls=GLOBAL_BASE_URLS, timeout=NETWORK_TIMEOUT, prepare=None) -> str:
+    """Скачать общую базу в ``target`` (атомарно). ``prepare(tmp_path)`` — обработка скачанного
+    файла до замены. Возвращает URL, с которого скачано."""
     os.makedirs(os.path.dirname(target), exist_ok=True)
     last_error = None
     for url in urls:
@@ -507,6 +532,8 @@ def _download_global_base(target: str, urls=GLOBAL_BASE_URLS, timeout=NETWORK_TI
                         raise ValueError('Скачанная база слишком велика')
                     out.write(chunk)
             _validate_global_base(tmp)
+            if prepare is not None:
+                prepare(tmp)
             os.replace(tmp, target)
             if url.startswith('http://'):
                 logging.warning('Общая база скачана по HTTP (без шифрования): %s', url)

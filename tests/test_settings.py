@@ -75,3 +75,10 @@ def test_category_shape_unchanged():
         width = 3 if name == "Passport" else 6
         assert all(len(row) == width for row in table), name
     assert settings.get_columns("Solvents")[:3] == ["code", "name", "warehouse"]
+
+
+def test_passport_table_view_and_typos():
+    assert settings.get_category("Passport", table_view=True) == []  # раньше IndexError
+    values = [v for table in settings.CATEGORY_DICT.values() for row in table if isinstance(row[2], list)
+              for v in row[2]]
+    assert not {"Ароматическй", "Сферическа", "Изоционат"} & set(values)
