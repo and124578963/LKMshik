@@ -347,6 +347,11 @@ QComboBox[state="error"], QTextEdit[state="error"], QPlainTextEdit[state="error"
     border: 2px solid {danger}; }}
 QLineEdit[state="error"], QSpinBox[state="error"], QDoubleSpinBox[state="error"], QComboBox[state="error"] {{
     padding: 0 7px; min-height: 28px; }}
+QLabel[role="field-error"] {{ color: {danger}; background: transparent; }}
+QFrame[role="toast"] {{ background: {text}; border: none; border-radius: 8px; }}
+QLabel[role="toast-text"] {{ color: {surface}; background: transparent; }}
+QPushButton[role="toast-action"] {{ color: {surface}; background: transparent; border: none;
+    font-weight: 600; text-decoration: underline; padding: 2px 6px; min-height: 0; }}
 QLineEdit[variant="plain"], QTextEdit[variant="plain"], QPlainTextEdit[variant="plain"],
 QLineEdit[variant="plain"]:focus, QTextEdit[variant="plain"]:focus, QPlainTextEdit[variant="plain"]:focus {{
     border: none; padding: 4px; background: {surface}; }}
