@@ -656,79 +656,52 @@ QComboBox QAbstractItemView {
         self.setObjectName("search_comboBox")
 
 
-class InfoWindow(QDialog):
+class InfoWindow(QtWidgets.QMessageBox):
+    """Совместимость со старыми вызовами ``InfoWindow(text[, cancel_f]).exec()``.
 
-    def __init__(self, text, cancel_f=True):
-        super().__init__()
-        set_window_icon(self)
-        self.setObjectName("background")
-        self.resize(497, 183)
+    Тонкая обёртка над ``common.dialogs``: стандартный ``QMessageBox`` с родителем (активное окно),
+    без картинок и прозрачности. ``exec()`` возвращает 1, если нажата «ОК» (или подтверждающая кнопка),
+    и 0 при «Отмена»/Esc. В новом коде используйте ``dialogs.info/confirm/error/ask_save`` напрямую.
+    """
 
-
-        list_images = [
-            ("images/infoWindow/INFO.png", "#d0b394"),
-            ("images/infoWindow/info1.png", "#c5c5c3"),
-            ("images/infoWindow/info2.png", "#e6e5e4"),
-            ("images/infoWindow/info3.png", "#b0bdc5"),
-            ("images/infoWindow/info4.png", "#d1d2d4"),
-            ("images/infoWindow/info5.png", "#c4c5c7"),
-            ("images/infoWindow/info6.png", "#d3d0cd"),
-            ("images/infoWindow/info7.png", "#d7d2ce"),
-            ("images/infoWindow/info8.png", "#f4f1ea"),
-        ]
-        path, color = random.choice(list_images)
-        self.setStyleSheet("QWidget#background{\n"
-                                 f"background-color: {color};\n"
-                                 "}")
-        self.verticalLayout = QtWidgets.QVBoxLayout(self)
-        self.verticalLayout.setContentsMargins(17, 17, 17, 17)
-        self.verticalLayout.setSpacing(0)
-        self.verticalLayout.setObjectName("verticalLayout")
-        self.setWindowOpacity(0.9)
-        self.widget = QtWidgets.QWidget(parent=self)
-        self.widget.setStyleSheet("")
-        self.widget.setObjectName("widget")
-        self.horizontalLayout = QtWidgets.QHBoxLayout(self.widget)
-        self.horizontalLayout.setContentsMargins(0, 0, 0, 0)
-        self.horizontalLayout.setSpacing(0)
-        self.horizontalLayout.setObjectName("horizontalLayout")
-        self.label_2 = QtWidgets.QLabel(parent=self.widget)
-        self.label_2.setMaximumSize(QtCore.QSize(150, 125))
-        self.label_2.setLayoutDirection(QtCore.Qt.LayoutDirection.LeftToRight)
-        self.label_2.setText("")
-        self.label_2.setPixmap(QtGui.QPixmap(os.path.join(BASE_DIR, path)))
-        self.label_2.setScaledContents(True)
-        self.label_2.setObjectName("label_2")
-        self.horizontalLayout.addWidget(self.label_2)
-        self.label = QtWidgets.QLabel(parent=self.widget)
-        self.label.setStyleSheet("QLabel{\n"
-                                 f"    font: {qss_pt(12)} \"Segoe UI Variable Display\";\n"
-                                 "}")
-        self.label.setScaledContents(False)
-        self.label.setText(text)
-        self.label.setAlignment(
-            QtCore.Qt.AlignmentFlag.AlignLeading | QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
-        self.label.setObjectName("label")
-        self.horizontalLayout.addWidget(self.label)
-        self.verticalLayout.addWidget(self.widget)
-        self.buttonBox = QtWidgets.QDialogButtonBox(parent=self)
-        self.buttonBox.setAcceptDrops(False)
-        self.buttonBox.setAutoFillBackground(False)
-        self.buttonBox.setOrientation(QtCore.Qt.Orientation.Horizontal)
+    def __init__(self, text, cancel_f=True, parent=None):
+        from common import dialogs
+        window = dialogs._parent_window(parent)
+        super().__init__(window)
+        dialogs.install_translations()
+        self.cancel_f = cancel_f
+        text = str(text)
         if cancel_f:
-            self.buttonBox.setStandardButtons(
-                QtWidgets.QDialogButtonBox.StandardButton.Cancel | QtWidgets.QDialogButtonBox.StandardButton.Ok)
-            self.buttonBox.rejected.connect(self.reject)
-
+            destructive = "удалить" in text.lower()
+            dialogs._setup_message_box(
+                self, QtWidgets.QMessageBox.Icon.Warning if destructive else QtWidgets.QMessageBox.Icon.Question,
+                "Подтверждение", text)
+            self._ok = dialogs._button(self, QtWidgets.QMessageBox.StandardButton.Ok,
+                                       "Удалить" if destructive else "ОК")
+            cancel = dialogs._button(self, QtWidgets.QMessageBox.StandardButton.Cancel, "Отмена")
+            self.setEscapeButton(cancel)
+            if destructive:
+                self._ok.setProperty("variant", "danger")
+                self.setDefaultButton(cancel)
+            else:
+                self._ok.setProperty("variant", "primary")
+                self.setDefaultButton(self._ok)
         else:
-            self.buttonBox.setStandardButtons(
-                QtWidgets.QDialogButtonBox.StandardButton.Ok)
-        self.buttonBox.accepted.connect(self.accept)
-        self.buttonBox.setCenterButtons(False)
-        self.buttonBox.setObjectName("buttonBox")
-        self.verticalLayout.addWidget(self.buttonBox)
-        self.setWindowTitle("Предупреждение")
-        QtCore.QMetaObject.connectSlotsByName(self)
+            dialogs._setup_message_box(self, QtWidgets.QMessageBox.Icon.Information, "Сообщение", text)
+            self._ok = dialogs._button(self, QtWidgets.QMessageBox.StandardButton.Ok, "ОК")
+            self.setEscapeButton(self._ok)
+            self.setDefaultButton(self._ok)
+
+    def exec(self):
+        from common import dialogs
+        kind = "confirm" if self.cancel_f else "info"
+        result = dialogs._run(kind, self.text(), self, delete=False,
+                              exec_fn=lambda: QtWidgets.QMessageBox.exec(self))
+        if result is not dialogs._EXEC:
+            return 1 if (result or not self.cancel_f) else 0
+        return 1 if self.clickedButton() is self._ok else 0
+
+    exec_ = exec
 
 
 class SettingsWindow(QWidget):
