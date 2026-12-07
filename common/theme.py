@@ -542,9 +542,12 @@ def system_scheme() -> str:
 
 
 class ThemeManager(QtCore.QObject):
-    """Текущая тема и сигнал её смены (``changed("light"|"dark")``)."""
+    """Текущая тема и сигналы смены: ``changed("light"|"dark")`` — схемы,
+    ``modeChanged("system"|"light"|"dark")`` — выбора пользователя (меню «Вид → Тема» и окно
+    настроек синхронизируются через него)."""
 
     changed = QtCore.Signal(str)
+    modeChanged = QtCore.Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -564,7 +567,9 @@ class ThemeManager(QtCore.QObject):
         if mode is not None:
             if mode not in MODES:
                 raise ValueError(f"Неизвестный режим темы: {mode}")
-            self.mode = mode
+            previous_mode, self.mode = self.mode, mode
+        else:
+            previous_mode = self.mode
         hints = app.styleHints()
         self._applying = True
         try:
@@ -589,6 +594,8 @@ class ThemeManager(QtCore.QObject):
         apply_matplotlib_style()
         if previous != scheme:
             self.changed.emit(scheme)
+        if previous_mode != self.mode:
+            self.modeChanged.emit(self.mode)
         return scheme
 
     def _on_system_scheme(self, *_):

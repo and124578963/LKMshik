@@ -1,15 +1,8 @@
 #!/bin/zsh
-S=${UX_WORKDIR:-${TMPDIR:-/tmp}/lkm-ux}   # рабочая папка (копии репо и снимки)
+# Снимки всех окон во всех профилях и темах: docs/ux/tools/run_profiles.sh [папка] [аргументы capture_screens.py]
+# Пример: docs/ux/tools/run_profiles.sh /tmp/lkm-shots --profile fhd150 --theme dark
 REPO=${REPO:-$(cd "$(dirname "$0")/../../.." && pwd)}
-mkdir -p $S
-PY=${PY:-$REPO/.venv/bin/python}
-run() {
-  name=$1; w=$2; h=$3; sf=$4
-  rm -rf $S/run_$name $S/out_$name
-  rsync -a --exclude .git --exclude site --exclude docs --exclude configuration --exclude .venv --exclude .claude --exclude backup $REPO/ $S/run_$name/
-  (cd $S/run_$name && QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=$sf $PY $REPO/docs/ux/tools/capture_screens.py $name $w $h $S/out_$name >/dev/null 2>&1)
-  echo "$name: $(ls $S/out_$name | wc -l) files, errors: $(grep -c ERROR $S/out_$name/_log.txt)"
-}
-for p in "$@"; do
-  run ${=p}
-done
+OUT=${1:-${UX_WORKDIR:-${TMPDIR:-/tmp}/lkm-ux}/shots}
+shift 2>/dev/null
+if [[ -z $PY ]]; then [[ -x $REPO/.venv/bin/python ]] && PY=$REPO/.venv/bin/python || PY=python3; fi
+cd "$REPO" && exec $PY docs/ux/tools/capture_screens.py --out "$OUT" "$@"

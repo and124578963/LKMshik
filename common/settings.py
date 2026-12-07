@@ -5,8 +5,6 @@ from common.secrets import Secrets
 from common import paths
 import os
 
-ENCRYPT_REACTIVES = 0
-
 
 def _config() -> SqliteDict:
     """Открыть файл настроек в папке данных пользователя (создаётся при первом обращении,
@@ -22,17 +20,8 @@ def get_app_version():
 def get_database_path():
     """Абсолютный путь к базе реактивов. Относительный путь из настроек
     (по умолчанию 'reactives.db') считается от папки данных пользователя."""
-    global DATABASE_PATH
     with _config() as mydict:
-        key = "database_path"
-        database_path = paths.resolve_database_path(mydict.get(key, None))
-        # if database_path is None:
-        #     database_path = "reactives.db"
-        # else:
-        #     # database_path = Secrets().decrypt_data(database_path).decode()
-        #
-        DATABASE_PATH = database_path
-        return database_path
+        return paths.resolve_database_path(mydict.get("database_path", None))
 
 
 def get_suhoi_type():
@@ -127,7 +116,7 @@ _general = {'Шифр': ("Шифр", 'code', 'Шифр для шифровани
 SOLVENTS = [_general['Шифр'],
             _general["Название"],
             _general['Остатки'],
-            ("Тип", 'type', ['Ароматическй', 'Алифатический', 'Смесевой'], 0, 0, {'width': 110, 'anchor': "center"}),
+            ("Тип", 'type', ['Ароматический', 'Алифатический', 'Смесевой'], 0, 0, {'width': 110, 'anchor': "center"}),
             ('Полярность', 'polarity', ['Полярный', 'Неполярный'], 0, 0, {'width': 110, 'anchor': "center"}),
             ('Состав', 'consist', 'Ксилол - 60%, Толуол - 40%', 0, 0, {'width': 150, 'anchor': "center"}),
             _general["Цена"],
@@ -207,7 +196,7 @@ FILLERS = [_general['Шифр'],
            _general['Остатки'],
            ('Тип', 'type', ['Силикатный', 'Карбонатный', 'Сульфатный', 'Гидроксидный', 'Фосфатный', 'Реология'], 0, 0,
             {'width': 100, 'anchor': 'center'}),
-           ('Форма', 'form', ['Пластинчатая', 'Чешуйчатая', 'Сферическа', 'Игольчатая'], 0, 0,
+           ('Форма', 'form', ['Пластинчатая', 'Чешуйчатая', 'Сферическая', 'Игольчатая'], 0, 0,
             {'width': 120, 'anchor': 'center'}),
            _general['Цвет'],
            _general['Цена'],
@@ -229,7 +218,7 @@ FILMS = [_general['Шифр'],
          _general['Название'],
          _general['Остатки'],
          ('Тип', 'type',
-          ['Акрилат', 'Тощий алкид', 'Средний алкид', 'Толстый алкид', 'Уралкид', 'Эпоксид', 'Изоционат', 'Полиол',
+          ['Акрилат', 'Тощий алкид', 'Средний алкид', 'Толстый алкид', 'Уралкид', 'Эпоксид', 'Изоцианат', 'Полиол',
            'Нефтеполимер', 'Активный разбавитель'], 0, 0,
           {'width': 150, 'anchor': 'center'}),
          ('Растворитель', 'solvent', 'Название растворителя или смеси', 0, 0, {'width': 100, 'anchor': 'center'}),
@@ -347,6 +336,8 @@ PASSPORT = [('Название для ПБ', 'name_pb',
             ('Конц. пределы воспл.', 'c_flammable_limits', 'Для нескольких компонентов разделите ;'),
             ('ПДК/ОБУВ атм.в.', 'pdk_atm', 'Для нескольких компонентов разделите ;'),
             ('ПДК/ОБУВ вода', 'pdk_water', 'Для нескольких компонентов разделите ;'),
+            # NB (C-49): подписи «почва»/«рыб.хоз.» и столбцы pdk_fish/pdk_soil перепутаны, но данные
+            # пользователей уже записаны по подписям; см. docs/code-audit.md, C-49, — нужна миграция.
             ('ПДК/ОБУВ почва', 'pdk_fish', 'Для нескольких компонентов разделите ;'),
             ('ПДК/ОБУВ рыб.хоз.', 'pdk_soil', 'Для нескольких компонентов разделите ;'),
             ('Показатели остр. токсич.', 'toxicity', 'Показатели острой токсичности через запятую'),
@@ -373,7 +364,8 @@ def get_category(table, gloval_check=False, table_view=False):
     if gloval_check:
         result = list(filter(lambda x: x[1].lower() not in NOT_GLOBAL_PARAMS, result))
     if table_view:
-        result = list(filter(lambda x: not x[5] is None, result))
+        # У PASSPORT нет 6-го поля (параметров таблицы) — в таблицу не выводится
+        result = [x for x in result if len(x) > 5 and x[5] is not None]
     return result
 
 
