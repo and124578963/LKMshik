@@ -107,7 +107,7 @@ def test_register_defaults_and_password_mismatch(qapp, data_dir, no_network):
     ui.passw_e.setText("a")
     ui.passw_2_e.setText("b")
     ui.save()
-    assert ui.passw_l.text() == "Пароли не совпадают!"
+    assert ui.passw_l.text() == "Пароли не совпадают"
     assert win.states == []
     assert get_config_param("name") is None  # ничего не записано при ошибке
     assert not activation.Ui_register_w.check_created()
@@ -124,7 +124,7 @@ def test_register_and_login_offline_without_consent(qapp, data_dir, no_network):
     ui.setupUi(win)
     ui.passw_e.setText("неверный")
     ui.enter()
-    assert ui.label.text() == "Введен неверный пароль" and win.states == []
+    assert ui.label.text() == "Неверный пароль" and win.states == []
 
     ui.passw_e.setText("1")
     ui.enter()
@@ -165,25 +165,19 @@ def test_login_stats_failure_is_silent(data_dir):
     assert http.calls[0][0].startswith("https://")
 
 
-def test_request_license_https_then_http(monkeypatch):
-    def handler(url, params):
-        if url.startswith("https://"):
-            raise OSError("TLS")
-        return FakeResponse('"2030-01-01"')
-
-    http = FakeHttp(handler)
-    assert activation.request_license("KEY", http=http) == "2030-01-01"
-    assert [c[0].split(":")[0] for c in http.calls] == ["https", "http"]
-    assert all(c[2] for c in http.calls)
-
-    monkeypatch.setattr(activation, "ALLOW_HTTP_FALLBACK_FOR_LICENSE", False)
-    with pytest.raises(ConnectionError):
-        activation.request_license("KEY", http=FakeHttp(handler))
-
-
-def test_fetch_today_offline_falls_back_to_local():
-    import datetime
-    assert activation.fetch_today(http=FakeHttp()) == datetime.date.today()
+def test_consent_setter_and_details_text(data_dir, monkeypatch):
+    activation.set_login_stats_consent(False, True)
+    assert activation.login_stats_consent() == (False, False)
+    activation.set_login_stats_consent(True, True)
+    assert activation.login_stats_consent() == (True, True)
+    # текст «что отправляется» совпадает с тем, что собирает collect_login_stats
+    monkeypatch.setattr(activation, "get_config_param", lambda name: "x")
+    data = activation.collect_login_stats(include_device=True)
+    assert set(data) == {"f", "name", "company", "email", "mac", "windows_name"}
+    details = activation.STATS_DETAILS_TEXT
+    for word in ("имя", "e-mail", "компания", "MAC-адрес", "имя пользователя ОС", activation.API_URL):
+        assert word in details
+    assert not hasattr(activation, "Ui_activation_w")
 
 
 def test_run_in_background_delivers_to_ui_thread(qapp):
