@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Рецептура</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#1d2330; --muted:#6b7280; --border:#e3e6eb; --accent:#3b6ef5; --alt:#f8f9fb; --sel:#e3ebff; }
+  [data-theme=dark] { --bg:#16181d; --card:#1f2229; --text:#e6e8ee; --muted:#9aa1ad; --border:#2d313a; --accent:#5b8cff; --alt:#23262e; --sel:#2b3a5e; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font: 13px/1.35 -apple-system, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color-scheme: light dark; }
+  header { display:flex; align-items:center; gap:12px; padding:10px 14px; background:var(--card); border-bottom:1px solid var(--border); }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  .muted { color:var(--muted); }
+  .spacer { flex:1; }
+  button { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--border); border-radius:6px; padding:6px 12px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#fff; border:none; }
+  main { display:grid; grid-template-columns: 1.25fr 1fr; gap:14px; padding:14px; height:calc(100% - 51px); }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px 14px; box-shadow:0 2px 12px rgba(0,0,0,.05); display:flex; flex-direction:column; min-height:0; }
+  .card h2 { font-size:14px; margin:0 0 8px; }
+  .right { display:flex; flex-direction:column; gap:14px; min-height:0; }
+  .scroll { overflow:auto; flex:1; }
+  table { width:100%; border-collapse:collapse; }
+  th { position:sticky; top:0; background:var(--card); color:var(--muted); font-weight:600; text-align:left; padding:6px; border-bottom:1px solid var(--border); }
+  td { padding:4px 6px; border-bottom:1px solid var(--border); height:34px; }
+  tbody tr:nth-child(even) { background:var(--alt); }
+  tbody tr.selected { background:var(--sel); }
+  tbody tr.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+  .num { text-align:right; font-variant-numeric: tabular-nums; }
+  .grip { cursor:grab; color:var(--muted); text-align:center; width:36px; }
+  .badge { display:inline-block; min-width:34px; text-align:center; color:#fff; font-weight:700; font-size:11px; border-radius:5px; padding:3px 6px; }
+  td input { width:100%; font:inherit; color:var(--text); background:transparent; border:1px solid transparent; border-radius:4px; padding:3px 4px; }
+  td input:focus { outline:none; border-color:var(--accent); background:var(--card); }
+  td input.num { text-align:right; }
+  td input.unknown { color:#e0533d; }
+  .footer { display:flex; gap:8px; align-items:center; margin-top:10px; }
+  .total { color:var(--accent); font-weight:600; font-size:15px; }
+  .props { display:grid; grid-template-columns:1fr 1fr; gap:10px 18px; }
+  .props .v { font-size:15px; font-weight:600; }
+  .props .u { font-size:12px; font-weight:400; }
+  #chart { flex:1; min-height:200px; display:flex; }
+  #chart svg { width:100%; height:100%; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Интерьерная ВД-краска</h1><span class="muted">Проект «Фасад-2026» · итерация 3</span>
+  <span class="spacer"></span>
+  <button id="themeBtn" onclick="toggleTheme()">☾ Тёмная</button>
+  <button class="primary">Сохранить</button>
+</header>
+<main>
+  <section class="card">
+    <h2>Компоненты</h2>
+    <div class="scroll">
+      <table>
+        <colgroup><col style="width:36px"><col style="width:56px"><col><col style="width:110px"><col style="width:70px"></colgroup>
+        <thead><tr><th>#</th><th></th><th>Компонент</th><th class="num">Кол-во, г</th><th class="num">Масс. %</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <datalist id="reagents"></datalist>
+    <div class="footer">
+      <button onclick="addRow()">＋ Добавить</button>
+      <button onclick="removeRow()">－ Удалить</button>
+      <button onclick="shift(-1)">↑</button><button onclick="shift(1)">↓</button>
+      <span class="spacer"></span><span class="muted">Итого:</span><span class="total" id="total"></span>
+    </div>
+  </section>
+  <section class="right">
+    <div class="card"><h2>Расчётные параметры</h2><div class="props" id="props"></div></div>
+    <div class="card" style="flex:1"><h2>Реология: вязкость от скорости сдвига</h2><div id="chart"></div></div>
+  </section>
+</main>
+<script>
+let rows = [], reagents = {}, badges = {}, selected = -1, dragFrom = null;
+const api = () => window.pywebview.api;
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function init() {
+  const d = await api().initial_data();
+  rows = d.rows; reagents = d.reagents; badges = d.badges;
+  document.getElementById('reagents').innerHTML = Object.keys(reagents).sort().map(n => `<option value="${esc(n)}">`).join('');
+  if (d.theme === 'dark') toggleTheme(); else refreshChart();
+  render();
+}
+
+function render() {
+  const total = rows.reduce((s, r) => s + r[1], 0);
+  document.getElementById('rows').innerHTML = rows.map(([name, amt], i) => {
+    const [txt, color] = badges[reagents[name]] || ['?', '#888'];
+    return `<tr draggable="true" data-i="${i}" class="${i === selected ? 'selected' : ''}">
+      <td class="grip" title="Перетащите строку">${i + 1}</td>
+      <td><span class="badge" style="background:${color}" title="${esc(reagents[name] || 'Неизвестный реагент')}">${txt}</span></td>
+      <td><input list="reagents" value="${esc(name)}" class="${name in reagents ? '' : 'unknown'}" onchange="edit(${i},0,this.value)"></td>
+      <td><input class="num" value="${amt.toFixed(2)}" onchange="edit(${i},1,this.value)"></td>
+      <td class="num">${total ? (100 * amt / total).toFixed(1) : '0'}</td></tr>`;
+  }).join('');
+  document.getElementById('total').textContent = total.toFixed(2) + ' г';
+  recalc();
+}
+
+async function recalc() {
+  const props = await api().calc(rows);
+  document.getElementById('props').innerHTML = props.map(([l, v, u]) =>
+    `<div><div class="muted">${l}</div><div class="v">${v} <span class="u">${u}</span></div></div>`).join('');
+}
+
+async function refreshChart() {
+  document.getElementById('chart').innerHTML = await api().chart_svg(document.documentElement.dataset.theme);
+}
+
+function edit(i, col, v) {
+  if (col === 1) { v = parseFloat(String(v).replace(',', '.')); if (isNaN(v) || v < 0) return render(); }
+  rows[i][col] = v; render();
+}
+function addRow() { const at = selected >= 0 ? selected + 1 : rows.length; rows.splice(at, 0, ['', 0]); selected = at; render();
+  document.querySelector(`tr[data-i="${at}"] input`).focus(); }
+function removeRow() { if (selected < 0) return; rows.splice(selected, 1); selected = Math.min(selected, rows.length - 1); render(); }
+function move(from, to) { const [r] = rows.splice(from, 1); rows.splice(to > from ? to - 1 : to, 0, r); }
+function shift(d) { const t = selected + d; if (selected < 0 || t < 0 || t >= rows.length) return;
+  move(selected, d > 0 ? t + 1 : t); selected = t; render(); }
+
+const tbody = document.getElementById('rows');
+tbody.addEventListener('mousedown', e => { const tr = e.target.closest('tr'); if (!tr) return;
+  selected = +tr.dataset.i; tbody.querySelectorAll('tr').forEach(r => r.classList.toggle('selected', r === tr)); });
+tbody.addEventListener('dragstart', e => { dragFrom = +e.target.closest('tr').dataset.i; e.dataTransfer.effectAllowed = 'move'; });
+tbody.addEventListener('dragover', e => { e.preventDefault(); const tr = e.target.closest('tr');
+  tbody.querySelectorAll('.drop-before').forEach(r => r.classList.remove('drop-before')); if (tr) tr.classList.add('drop-before'); });
+tbody.addEventListener('drop', e => { e.preventDefault(); const tr = e.target.closest('tr');
+  if (dragFrom !== null && tr) { move(dragFrom, +tr.dataset.i); selected = -1; render(); } dragFrom = null; });
+
+function toggleTheme() {
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.getElementById('themeBtn').textContent = dark ? '☀ Светлая' : '☾ Тёмная';
+  refreshChart();
+}
+window.addEventListener('pywebviewready', init);
+</script>
+</body>
+</html>

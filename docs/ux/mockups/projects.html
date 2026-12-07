@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ЛКМщик — Проекты (макет)</title>
+<!--
+  Обзор проекта: сайдбар проектов, ТЗ проекта, сетка карточек рецептур с переносом, статусы не только цветом.
+  Макет (wireframe высокой точности) для docs/ux-audit.md и docs/design-system.md.
+  Без внешних зависимостей. Тема: по системной настройке (prefers-color-scheme);
+  принудительно — ?theme=dark / ?theme=light или #dark / #light в адресе.
+  Данные взяты из проекта «Примеры»; расчётные значения иллюстративные.
+-->
+<script>(function(){var q=new URLSearchParams(location.search).get('theme')||location.hash.slice(1);if(q==='dark'||q==='light'){document.documentElement.setAttribute('data-theme',q);}})();</script>
+<style>
+/* Токены — см. docs/design-system.md, раздел 2–4 */
+:root {
+  --bg: #F5F4F0; --surface: #FFFFFF; --surface-2: #EFEDE8; --border: #D6D3CC; --border-strong: #8A867E;
+  --text: #1C2524; --text-2: #55605E; --text-3: #6F7876;
+  --accent: #16737A; --accent-hover: #0F5F65; --on-accent: #FFFFFF; --accent-subtle: #E1F1F1;
+  --highlight: #FFD23F;
+  --success: #1D7A3A; --success-subtle: #E3F3E8; --warning: #9A5B00; --warning-subtle: #FBF0DC;
+  --danger: #C0262D; --danger-subtle: #FBE6E6; --info: #2F6B8A; --info-subtle: #E3EEF4;
+  --toast-bg: #1C2524; --toast-text: #F5F4F0;
+  --cat-solvent-bg: #E3F0FB; --cat-solvent: #1F5F99;
+  --cat-pigment-bg: #FBE5E2; --cat-pigment: #A8322A;
+  --cat-paste-bg: #F6E3F2; --cat-paste: #8A2F78;
+  --cat-filler-bg: #F1EBE0; --cat-filler: #74552A;
+  --cat-film-bg: #FBF1D6; --cat-film: #7F5900;
+  --cat-additive-bg: #E1F3EA; --cat-additive: #22704A;
+  --cat-hardener-bg: #E8E7F7; --cat-hardener: #4B47A0;
+  --cat-producer-bg: #ECEEEE; --cat-producer: #4F5958;
+  --shadow: 0 4px 16px rgba(0,0,0,.12);
+  --r-sm: 4px; --r-md: 6px; --r-lg: 10px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111514; --surface: #181D1C; --surface-2: #212827; --border: #323A39; --border-strong: #6B7473;
+    --text: #E7EBEA; --text-2: #A8B1AF; --text-3: #8C9593;
+    --accent: #4CC3C9; --accent-hover: #6FD3D8; --on-accent: #111514; --accent-subtle: #183C3E;
+    --success: #5CC97F; --success-subtle: #16301F; --warning: #F0B453; --warning-subtle: #3A2B12;
+    --danger: #FF7A73; --danger-subtle: #3D1C1B; --info: #7FB8D6; --info-subtle: #16293A;
+    --toast-bg: #E7EBEA; --toast-text: #111514;
+    --cat-solvent-bg: #17324A; --cat-solvent: #9CC9F2;
+    --cat-pigment-bg: #41201D; --cat-pigment: #F2A59D;
+    --cat-paste-bg: #3A1D36; --cat-paste: #E7A3D9;
+    --cat-filler-bg: #352C1E; --cat-filler: #DCC49B;
+    --cat-film-bg: #3A2F12; --cat-film: #F0CF73;
+    --cat-additive-bg: #163327; --cat-additive: #8FD9B2;
+    --cat-hardener-bg: #24233F; --cat-hardener: #B9B5F2;
+    --cat-producer-bg: #262C2B; --cat-producer: #B9C1BF;
+    --shadow: 0 4px 16px rgba(0,0,0,.5);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111514; --surface: #181D1C; --surface-2: #212827; --border: #323A39; --border-strong: #6B7473;
+  --text: #E7EBEA; --text-2: #A8B1AF; --text-3: #8C9593;
+  --accent: #4CC3C9; --accent-hover: #6FD3D8; --on-accent: #111514; --accent-subtle: #183C3E;
+  --success: #5CC97F; --success-subtle: #16301F; --warning: #F0B453; --warning-subtle: #3A2B12;
+  --danger: #FF7A73; --danger-subtle: #3D1C1B; --info: #7FB8D6; --info-subtle: #16293A;
+  --toast-bg: #E7EBEA; --toast-text: #111514;
+  --cat-solvent-bg: #17324A; --cat-solvent: #9CC9F2;
+  --cat-pigment-bg: #41201D; --cat-pigment: #F2A59D;
+  --cat-paste-bg: #3A1D36; --cat-paste: #E7A3D9;
+  --cat-filler-bg: #352C1E; --cat-filler: #DCC49B;
+  --cat-film-bg: #3A2F12; --cat-film: #F0CF73;
+  --cat-additive-bg: #163327; --cat-additive: #8FD9B2;
+  --cat-hardener-bg: #24233F; --cat-hardener: #B9B5F2;
+  --cat-producer-bg: #262C2B; --cat-producer: #B9C1BF;
+  --shadow: 0 4px 16px rgba(0,0,0,.5);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 13px/20px var(--font); color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--text-2); }
+.faint { color: var(--text-3); }
+.caption { font-size: 11px; line-height: 14px; color: var(--text-2); }
+.label { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text-2); }
+h1 { font-size: 24px; line-height: 32px; font-weight: 600; margin: 0; }
+h2 { font-size: 18px; line-height: 24px; font-weight: 600; margin: 0; }
+h3 { font-size: 15px; line-height: 20px; font-weight: 600; margin: 0; }
+svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+svg.i.sm { width: 16px; height: 16px; }
+svg.i.xs { width: 12px; height: 12px; }
+
+/* Каркас окна (макет показывает только содержимое, без системной рамки) */
+.window { display: flex; flex-direction: column; height: 100vh; min-width: 1000px; overflow: hidden; }
+.app { display: flex; flex: 1; min-height: 0; }
+.sidebar { width: 240px; flex: none; background: var(--bg); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px 8px; gap: 4px; }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+.toolbar { height: 56px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.toolbar .spacer { flex: 1; }
+.statusbar { height: 28px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid var(--border); background: var(--surface-2); font-size: 11px; color: var(--text-2); }
+.statusbar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); display: inline-block; margin-right: 6px; }
+
+.brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 12px; }
+.brand-mark { display: flex; height: 24px; }
+.brand-mark span { padding: 0 3px; height: 24px; display: inline-block; color: #fff; font: 700 15px/24px var(--font); text-align: center; }
+.brand-mark span:nth-child(1) { background: #209FA6; }
+.brand-mark span:nth-child(2) { background: #FFC93C; color: #1C2524; }
+.brand-mark span:nth-child(3) { background: #3F768D; }
+.brand-mark span:nth-child(n+4) { background: #1C2524; }
+
+.nav-section { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); padding: 12px 8px 4px; }
+.nav-item { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: var(--r-sm); color: var(--text); text-decoration: none; position: relative; cursor: default; }
+.nav-item:hover { background: var(--surface-2); }
+.nav-item.active { background: var(--accent-subtle); font-weight: 600; }
+.nav-item.active::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--highlight); }
+.nav-item .count { margin-left: auto; font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: inherit; font-weight: 500; cursor: default; white-space: nowrap; }
+.btn:hover { background: var(--surface-2); }
+.btn:focus-visible, .focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover { background: var(--accent-hover); }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.ghost:hover { background: var(--surface-2); }
+.btn.danger { color: var(--danger); }
+.btn.icon { width: 32px; padding: 0; }
+.btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
+.btn.icon.sm { width: 24px; padding: 0; }
+.kbd { font: 11px var(--font); color: var(--text-3); margin-left: 4px; }
+
+.field { height: 32px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; padding: 0 8px; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.field input { border: 0; outline: 0; background: transparent; color: inherit; font: inherit; flex: 1; min-width: 0; }
+.field input::placeholder { color: var(--text-3); }
+.field.search { width: 300px; }
+.field.focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -1px; }
+.field.error { border-color: var(--danger); }
+.field .suffix { color: var(--text-3); font-size: 12px; }
+
+.badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 11px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+.badge.solvent { background: var(--cat-solvent-bg); color: var(--cat-solvent); }
+.badge.pigment { background: var(--cat-pigment-bg); color: var(--cat-pigment); }
+.badge.paste { background: var(--cat-paste-bg); color: var(--cat-paste); }
+.badge.filler { background: var(--cat-filler-bg); color: var(--cat-filler); }
+.badge.film { background: var(--cat-film-bg); color: var(--cat-film); }
+.badge.additive { background: var(--cat-additive-bg); color: var(--cat-additive); }
+.badge.hardener { background: var(--cat-hardener-bg); color: var(--cat-hardener); }
+.badge.producer { background: var(--cat-producer-bg); color: var(--cat-producer); }
+.badge.unknown, .badge.warn { background: var(--warning-subtle); color: var(--warning); }
+.badge.ok { background: var(--success-subtle); color: var(--success); }
+.badge.bad { background: var(--danger-subtle); color: var(--danger); }
+.badge.neutral { background: var(--surface-2); color: var(--text-2); }
+.cat-ico { width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.cat-ico.solvent { background: var(--cat-solvent-bg); color: var(--cat-solvent); }
+.cat-ico.pigment { background: var(--cat-pigment-bg); color: var(--cat-pigment); }
+.cat-ico.paste { background: var(--cat-paste-bg); color: var(--cat-paste); }
+.cat-ico.filler { background: var(--cat-filler-bg); color: var(--cat-filler); }
+.cat-ico.film { background: var(--cat-film-bg); color: var(--cat-film); }
+.cat-ico.additive { background: var(--cat-additive-bg); color: var(--cat-additive); }
+.cat-ico.hardener { background: var(--cat-hardener-bg); color: var(--cat-hardener); }
+.cat-ico.producer { background: var(--cat-producer-bg); color: var(--cat-producer); }
+.cat-ico.unknown { background: var(--warning-subtle); color: var(--warning); }
+
+.swatch { width: 16px; height: 16px; border-radius: 3px; border: 1px solid var(--border); flex: none; display: inline-block; vertical-align: middle; }
+.swatch.lg { width: 24px; height: 24px; }
+.swatch.none { background: repeating-linear-gradient(135deg, transparent 0 3px, var(--border) 3px 4px); }
+
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
+.banner { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: var(--r-sm); font-size: 12px; line-height: 16px; }
+.banner.warn { background: var(--warning-subtle); color: var(--text); }
+.banner.warn svg { color: var(--warning); }
+.banner.info { background: var(--info-subtle); }
+.banner.info svg { color: var(--info); }
+.banner a { color: var(--accent); font-weight: 600; text-decoration: none; }
+
+.tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.tab { height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 6px; color: var(--text-2); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+.toast { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; background: var(--toast-bg); color: var(--toast-text); padding: 10px 12px 10px 16px; border-radius: var(--r-lg); box-shadow: var(--shadow); font-size: 13px; }
+.toast .btn { height: 28px; color: var(--toast-text); border-color: transparent; background: transparent; font-weight: 600; }
+
+.note { position: fixed; right: 12px; top: 12px; font-size: 11px; color: var(--text-3); }
+
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 13h6M9 17h6"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="m7 15 4-4 3 3 5-6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-calc" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+  <symbol id="i-msg" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <!-- категории -->
+  <symbol id="c-solvent" viewBox="0 0 24 24"><path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11Z"/></symbol>
+  <symbol id="c-pigment" viewBox="0 0 24 24"><path d="M3 19h18L15 9l-3 4-2-3z"/><circle cx="9" cy="6" r="1"/><circle cx="14" cy="5" r="1"/></symbol>
+  <symbol id="c-paste" viewBox="0 0 24 24"><path d="M7 3h10v4l-2 2v10a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2V9L7 7z"/><path d="M9 13h6"/></symbol>
+  <symbol id="c-filler" viewBox="0 0 24 24"><path d="m12 4 8 4-8 4-8-4z"/><path d="m4 12 8 4 8-4M4 16l8 4 8-4"/></symbol>
+  <symbol id="c-film" viewBox="0 0 24 24"><path d="M3 8c3-2 6 2 9 0s6-2 9 0M3 13c3-2 6 2 9 0s6-2 9 0M3 18c3-2 6 2 9 0s6-2 9 0"/></symbol>
+  <symbol id="c-additive" viewBox="0 0 24 24"><path d="m14 4 6 6M16 6l-9 9-2 4 4-2 9-9"/><path d="M6 21h.01"/></symbol>
+  <symbol id="c-hardener" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
+  <symbol id="c-producer" viewBox="0 0 24 24"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="c-unknown" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></symbol>
+</svg>
+
+<style>
+.content { flex: 1; overflow: auto; padding: 16px 24px 80px; }
+.req { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 20px; }
+.req .chip { display: inline-flex; gap: 4px; align-items: center; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); font-size: 12px; }
+.req .chip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.iter { margin-bottom: 28px; }
+.iter-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.iter-head .caption { margin-left: 4px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.rcard { padding: 12px; display: flex; flex-direction: column; gap: 10px; position: relative; }
+.rcard:hover { border-color: var(--border-strong); }
+.rcard.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rcard-head { display: flex; align-items: center; gap: 8px; }
+.rcard-head h3 { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comp { display: grid; grid-template-columns: 8px 1fr auto; gap: 2px 8px; align-items: center; font-size: 12px; line-height: 18px; }
+.comp .d { width: 8px; height: 8px; border-radius: 2px; }
+.comp .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more { font-size: 11px; color: var(--text-2); }
+.props { border-top: 1px solid var(--border); padding-top: 8px; display: grid; grid-template-columns: 1fr auto auto; gap: 2px 8px; font-size: 12px; line-height: 18px; align-items: center; }
+.props .n { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.props .st { width: 16px; display: inline-flex; justify-content: center; }
+.st.ok { color: var(--success); } .st.bad { color: var(--danger); } .st.na { color: var(--text-3); }
+.rcard-foot { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-2); }
+.rcard-foot .grow { flex: 1; }
+.add-card { border: 1px dashed var(--border-strong); background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--text-2); min-height: 180px; border-radius: var(--r-md); font-weight: 500; }
+.add-card svg { color: var(--accent); }
+.add-iter { display: flex; align-items: center; gap: 8px; color: var(--accent); font-weight: 600; padding: 8px 0; }
+.legend { display: flex; gap: 12px; font-size: 11px; color: var(--text-2); margin-left: auto; }
+.legend span { display: inline-flex; gap: 4px; align-items: center; }
+.sb-search { margin: 0 4px 8px; }
+.sb-bottom { margin-top: auto; border-top: 1px solid var(--border); padding-top: 8px; }
+</style>
+<div class="window">
+<div class="app">
+  <aside class="sidebar" aria-label="Проекты">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><span>Л</span><span>К</span><span>М</span><span>щ</span><span>и</span><span>к</span></span></div>
+    <div class="field sb-search"><svg class="i sm faint"><use href="#i-search"/></svg><input placeholder="Найти проект или рецептуру" aria-label="Поиск"></div>
+    <div class="nav-section">Проекты</div>
+    <a class="nav-item active"><svg class="i sm"><use href="#i-folder"/></svg>Примеры<span class="count">9</span></a>
+    <a class="nav-item"><svg class="i sm"><use href="#i-folder"/></svg>Эмаль ПФ-115 серая<span class="count">14</span></a>
+    <a class="nav-item"><svg class="i sm"><use href="#i-folder"/></svg>Грунт ГФ-021<span class="count">6</span></a>
+    <a class="nav-item"><svg class="i sm"><use href="#i-chart"/></svg>Тарировочные кривые<span class="count">6</span></a>
+    <button class="btn ghost" style="justify-content:flex-start;color:var(--accent)"><svg class="i sm"><use href="#i-plus"/></svg>Новый проект<span class="kbd">⌘N</span></button>
+    <div class="sb-bottom">
+      <a class="nav-item"><svg class="i sm"><use href="#i-flask"/></svg>Моя лаборатория<span class="count">412</span></a>
+      <a class="nav-item"><svg class="i sm"><use href="#i-settings"/></svg>Настройки</a>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="toolbar">
+      <h1>Примеры</h1>
+      <span class="caption" style="margin-left:8px">2 итерации · 9 рецептур · изменён 07.12.2026</span>
+      <button class="btn icon ghost" title="Изменить проект" aria-label="Изменить проект"><svg class="i"><use href="#i-pencil"/></svg></button>
+      <div class="spacer"></div>
+      <button class="btn"><svg class="i sm"><use href="#i-chart"/></svg>Сравнить</button>
+      <button class="btn primary"><svg class="i sm"><use href="#i-plus"/></svg>Новая рецептура</button>
+      <button class="btn icon ghost" title="Ещё" aria-label="Ещё действия"><svg class="i"><use href="#i-more"/></svg></button>
+    </div>
+
+    <div class="content">
+      <div class="req" aria-label="Требования ТЗ">
+        <span class="label" style="margin-right:4px">ТЗ проекта:</span>
+        <span class="chip">Стоимость ≤ <b>250</b> ₽/кг</span>
+        <span class="chip">Цвет <b>серый</b></span>
+        <span class="chip">Блеск <b>50</b> у.е.</span>
+        <span class="chip">Адгезия <b>1</b> балл</span>
+        <span class="chip">М.д.н.в. <b>60</b> %</span>
+        <span class="chip">Вязкость ВЗ-4 <b>60</b> с</span>
+        <span class="chip">+4</span>
+        <span class="legend"><span class="st ok"><svg class="i xs"><use href="#i-check"/></svg></span>в норме <span class="st bad"><svg class="i xs"><use href="#i-up"/></svg></span>выше / <span class="st bad"><svg class="i xs"><use href="#i-down"/></svg></span>ниже ТЗ <span class="st na">—</span>не измерено</span>
+      </div>
+
+      <section class="iter">
+        <div class="iter-head">
+          <h2>Пример итерации 1</h2><span class="caption">5 рецептур</span>
+          <button class="btn icon ghost sm" title="График свойств итерации" aria-label="График"><svg class="i sm"><use href="#i-chart"/></svg></button>
+          <button class="btn icon ghost sm" title="Ещё" aria-label="Ещё"><svg class="i sm"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="grid">
+          <article class="card rcard selected" tabindex="0" aria-label="Рецептура_1">
+            <div class="rcard-head"><span class="swatch lg" style="background:#8a8d8f"></span><h3>Рецептура_1</h3><button class="btn icon ghost sm" aria-label="Действия"><svg class="i sm"><use href="#i-more"/></svg></button></div>
+            <div class="comp">
+              <span class="d" style="background:var(--cat-solvent)"></span><span class="n">О-Ксилол</span><span class="num">19,414</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Диоксид титана (рутил)</span><span class="num">15,529</span>
+              <span class="d" style="background:var(--cat-filler)"></span><span class="n">Мрамор</span><span class="num">9,568</span>
+              <span class="d" style="background:var(--cat-filler)"></span><span class="n">Слюда мусковит</span><span class="num">5,253</span>
+              <span class="d" style="background:var(--cat-film)"></span><span class="n">Акриловая смола А 077</span><span class="num">5</span>
+            </div>
+            <div class="more">ещё 3 компонента · всего 61,98 г</div>
+            <div class="props">
+              <span class="n">Стоимость, ₽/кг</span><span class="num">271,66</span><span class="st bad" title="Выше ТЗ на 21,66"><svg class="i xs"><use href="#i-up"/></svg></span>
+              <span class="n">Блеск, у.е.</span><span class="num">60</span><span class="st bad" title="Выше ТЗ на 10"><svg class="i xs"><use href="#i-up"/></svg></span>
+              <span class="n">Массовая доля нелетучих, %</span><span class="num">60,77</span><span class="st ok"><svg class="i xs"><use href="#i-check"/></svg></span>
+              <span class="n">Вязкость ВЗ-4, с</span><span class="num">45</span><span class="st bad" title="Ниже ТЗ на 15"><svg class="i xs"><use href="#i-down"/></svg></span>
+            </div>
+            <div class="rcard-foot"><span class="badge bad">3 вне ТЗ</span><span class="badge ok">5 в норме</span><span class="grow"></span>сохр. 07.12</div>
+          </article>
+
+          <article class="card rcard" tabindex="0">
+            <div class="rcard-head"><span class="swatch lg" style="background:#7d6b68"></span><h3>test</h3><button class="btn icon ghost sm" aria-label="Действия"><svg class="i sm"><use href="#i-more"/></svg></button></div>
+            <div class="comp">
+              <span class="d" style="background:var(--cat-solvent)"></span><span class="n">О-Ксилол</span><span class="num">20,29</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Диоксид титана (рутил)</span><span class="num">16,23</span>
+              <span class="d" style="background:var(--cat-additive)"></span><span class="n">Диспергатор N01K</span><span class="num">1,58</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Технический углерод</span><span class="num">10</span>
+            </div>
+            <div class="more">всего 48,10 г</div>
+            <div class="props">
+              <span class="n">Стоимость, ₽/кг</span><span class="num">263,37</span><span class="st bad"><svg class="i xs"><use href="#i-up"/></svg></span>
+              <span class="n">Блеск, у.е.</span><span class="num">20</span><span class="st bad"><svg class="i xs"><use href="#i-down"/></svg></span>
+              <span class="n">Массовая доля нелетучих, %</span><span class="num">58,9</span><span class="st bad"><svg class="i xs"><use href="#i-down"/></svg></span>
+              <span class="n">Вязкость ВЗ-4, с</span><span class="num">40</span><span class="st bad"><svg class="i xs"><use href="#i-down"/></svg></span>
+            </div>
+            <div class="rcard-foot"><span class="badge bad">5 вне ТЗ</span><span class="badge ok">5 в норме</span><span class="grow"></span>сохр. 05.12</div>
+          </article>
+
+          <article class="card rcard" tabindex="0">
+            <div class="rcard-head"><span class="swatch lg" style="background:#d5b98d"></span><h3>База</h3><button class="btn icon ghost sm" aria-label="Действия"><svg class="i sm"><use href="#i-more"/></svg></button></div>
+            <div class="comp">
+              <span class="d" style="background:var(--cat-solvent)"></span><span class="n">О-Ксилол</span><span class="num">20,29</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Диоксид титана (рутил)</span><span class="num">16,23</span>
+              <span class="d" style="background:var(--cat-additive)"></span><span class="n">Диспергатор N01K</span><span class="num">1,58</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Технический углерод</span><span class="num">10</span>
+            </div>
+            <div class="more">всего 48,10 г</div>
+            <div class="props">
+              <span class="n">Стоимость, ₽/кг</span><span class="num">263,37</span><span class="st bad"><svg class="i xs"><use href="#i-up"/></svg></span>
+              <span class="n">Блеск, у.е.</span><span class="num">—</span><span class="st na">—</span>
+              <span class="n">Массовая доля нелетучих, %</span><span class="num">58,9</span><span class="st bad"><svg class="i xs"><use href="#i-down"/></svg></span>
+              <span class="n">Вязкость ВЗ-4, с</span><span class="num">40</span><span class="st bad"><svg class="i xs"><use href="#i-down"/></svg></span>
+            </div>
+            <div class="rcard-foot"><span class="badge bad">4 вне ТЗ</span><span class="badge neutral">2 не измерено</span><span class="grow"></span>сохр. 01.12</div>
+          </article>
+
+          <button class="add-card"><svg class="i"><use href="#i-plus"/></svg>Новая рецептура<span class="caption">или перетащите сюда рецептуру из другой итерации</span></button>
+        </div>
+      </section>
+
+      <section class="iter">
+        <div class="iter-head">
+          <h2>Пример комбинированного расчёта</h2><span class="caption">3 рецептуры</span>
+          <button class="btn icon ghost sm" title="График свойств итерации" aria-label="График"><svg class="i sm"><use href="#i-chart"/></svg></button>
+          <button class="btn icon ghost sm" aria-label="Ещё"><svg class="i sm"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="grid">
+          <article class="card rcard" tabindex="0">
+            <div class="rcard-head"><span class="swatch lg none" title="Цвет не задан"></span><h3>База</h3><button class="btn icon ghost sm" aria-label="Действия"><svg class="i sm"><use href="#i-more"/></svg></button></div>
+            <div class="comp">
+              <span class="d" style="background:var(--cat-film)"></span><span class="n">ПФ-060</span><span class="num">5</span>
+              <span class="d" style="background:var(--cat-film)"></span><span class="n">Акриловая смола А 077</span><span class="num">1</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Диоксид титана (рутил)</span><span class="num">5</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Технический углерод</span><span class="num">1</span>
+            </div>
+            <div class="more">ещё 1 компонент · всего 12 г</div>
+            <div class="rcard-foot"><span class="badge neutral">ТЗ не заполнено</span></div>
+          </article>
+          <article class="card rcard" tabindex="0">
+            <div class="rcard-head"><span class="swatch lg none"></span><h3>Результат</h3><button class="btn icon ghost sm" aria-label="Действия"><svg class="i sm"><use href="#i-more"/></svg></button></div>
+            <div class="comp">
+              <span class="d" style="background:var(--cat-film)"></span><span class="n">ПФ-060</span><span class="num">62,49</span>
+              <span class="d" style="background:var(--cat-film)"></span><span class="n">Акриловая смола А 077</span><span class="num">11,46</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Диоксид титана (рутил)</span><span class="num">10,9</span>
+              <span class="d" style="background:var(--cat-pigment)"></span><span class="n">Технический углерод</span><span class="num">2,18</span>
+            </div>
+            <div class="more">ещё 1 компонент · всего 88,18 г</div>
+            <div class="rcard-foot"><span class="badge neutral">ТЗ не заполнено</span></div>
+          </article>
+          <button class="add-card"><svg class="i"><use href="#i-plus"/></svg>Новая рецептура</button>
+        </div>
+      </section>
+      <div class="add-iter"><svg class="i sm"><use href="#i-plus"/></svg>Новая итерация</div>
+    </div>
+    <div class="statusbar"><span><span class="dot"></span>Курс ЦБ на 08.12: 1 $ = 79,12 ₽ · 1 € = 92,40 ₽</span><span>Хранилище: reactives.db</span><span style="margin-left:auto">Выбрана: Рецептура_1 — Enter, чтобы открыть</span></div>
+  </main>
+</div>
+</div>
+
+</body>
+</html>

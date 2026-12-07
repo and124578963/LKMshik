@@ -1,0 +1,5 @@
+pywebview>=6.2
+matplotlib>=3.11
+numpy>=2.5
+# для сборки .app/.exe:
+# pyinstaller>=6.22

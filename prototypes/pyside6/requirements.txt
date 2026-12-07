@@ -1,0 +1,5 @@
+PySide6-Essentials>=6.12,<6.13
+matplotlib>=3.11
+numpy>=2.5
+# для сборки .app/.exe:
+# pyinstaller>=6.22
