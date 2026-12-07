@@ -67,6 +67,9 @@ def _scale_binders(components: Sequence[Component], binder_dry_mass: Decimal) ->
     и пересчитать на форму поставки (плёнкообразователи и пластификаторы)."""
     binders = [c for c in components if isinstance(c, Film) or (isinstance(c, Additive) and c.is_plasticizer)]
     old_dry = sum((c.dry_mass for c in binders), ZERO)
+    if old_dry == 0:
+        raise ValueError("В рецептуре нет плёнкообразователей с указанной м.д.н.в. — "
+                         "не на что пересчитать связующее")
     return [RecipeLine(c.name, c.mass * binder_dry_mass / old_dry, c) for c in binders]
 
 
@@ -89,6 +92,8 @@ def curve_recipe(components: Sequence[Component], solids_percent: Decimal, oil_a
 
     parts = pigment_parts(components)
     old_pigments_mass = sum((p.mass for p in parts), ZERO)
+    if old_pigments_mass == 0:
+        raise ValueError("В рецептуре нет пигментов и наполнителей")
     pigment_lines = [RecipeLine(p.component.name, p.component.mass * pigments_mass / old_pigments_mass, p.component)
                      for p in parts]
 
@@ -120,12 +125,17 @@ def combined_recipe(components: Sequence[Component], pigment_hiding: Decimal, so
     lines = [RecipeLine(p.component.name, p.component.mass * pigments_mass / old_pigments_mass, p.component)
              for p in parts]
     pigments_oil = sum((p.mass * p.oil_absorption for p in parts), ZERO) / old_pigments_mass
+    if pigments_oil <= 0:
+        raise ValueError("У пигментов рецептуры не указана маслоёмкость")
 
     degree = curve_degree_pigm * curve_oil_absorption / pigments_oil
     fillers_mass = degree * solids_percent / (1 + degree) - pigments_mass
     fillers = [c for c in components if isinstance(c, Filler)]
     if len(fillers) == 2:
         first, second = fillers
+        if first.oil_absorption == second.oil_absorption:
+            raise ValueError(f"У наполнителей «{first.name}» и «{second.name}» одинаковая маслоёмкость — "
+                             "их соотношение не определить; оставьте один наполнитель")
         first_mass = fillers_mass * (pigments_oil - second.oil_absorption) / (
                 first.oil_absorption - second.oil_absorption)
         lines += [RecipeLine(first.name, first_mass, first), RecipeLine(second.name, fillers_mass - first_mass, second)]
