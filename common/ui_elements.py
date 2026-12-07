@@ -7,9 +7,7 @@ import ncs
 import numpy as np
 from PyQt5 import QtGui, QtCore, QtWidgets
 from PyQt5.QtCore import QStringListModel, QRegularExpression, Qt, QSize, QRect, QModelIndex
-from PyQt5.QtGui import QImage, QFont, QRegularExpressionValidator, QIcon, QColor
-from PIL import Image, ImageColor
-from PIL.ImageQt import ImageQt, QPixmap
+from PyQt5.QtGui import QImage, QFont, QRegularExpressionValidator, QIcon, QColor, QPixmap
 from PyQt5.QtWidgets import QAbstractItemView, QCompleter, QColorDialog
 
 import sys
@@ -19,7 +17,7 @@ matplotlib.use('QtAgg')
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from scipy.optimize import curve_fit
-from skimage import color as color_kit
+from common import color as color_kit
 
 BASE_DIR = os.path.dirname(__file__).rstrip("common").replace("\\", "/")
 
@@ -646,12 +644,11 @@ class ChoiceColor(QtWidgets.QWidget):
         b = float(b.replace(",", "."))
         if b > 127:
             self.lab_b_e.setText("127")
-            a = 127
+            b = 127
         if b < -128:
             self.lab_b_e.setText("-128")
             b = -128
-        rgb = color_kit.lab2rgb(np.array([L, a, b]))
-        rgb = rgb * 255
+        rgb = [c * 255 for c in color_kit.lab2rgb((L, a, b))]
         tuple1 = (int(round(rgb[0])), int(round(rgb[1])), int(round(rgb[2])))
         hex1 = '%02x%02x%02x' % tuple1
         argb = "#FF" + hex1
@@ -682,18 +679,15 @@ class ChoiceColor(QtWidgets.QWidget):
 
 
 def generate_color(argb: str) -> QImage:
+    """Образец цвета #AARRGGBB поверх шахматного фона (чтобы была видна прозрачность)."""
     if argb is None:
         argb = "#00ffffff"
-    background = Image.open(os.path.join(BASE_DIR.rstrip("common").replace("\\" ,"/"), "images/black_white_background.png"))
-    background = background.convert("RGBA")
-    width, height = background.size
-    rgba = "#" + argb[3:9] + argb[1:3]
-    rgba = ImageColor.getcolor(rgba.upper(), "RGBA")
-    color_loyout = Image.new("RGBA", (width, height), rgba)
-    color_loyout.convert("RGBA")
-    result = Image.alpha_composite(background, color_loyout)
-    background.close()
-    return QImage(ImageQt(result))
+    image = QImage(os.path.join(BASE_DIR, "images/black_white_background.png"))
+    image = image.convertToFormat(QImage.Format.Format_ARGB32)
+    painter = QtGui.QPainter(image)
+    painter.fillRect(image.rect(), QColor(argb))
+    painter.end()
+    return image
 
 
 def generate_font(size: int, bold=False) -> QFont:

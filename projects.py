@@ -240,7 +240,7 @@ class Projects_Ui(object):
         name = self.selected_project
         if name != 'Тарировочные_кривые':
             if InfoWindow(f"Вы уверены, что хотите удалить проект:\n{name}?").exec():
-                shutil.rmtree('saves\\' + name, ignore_errors=True)
+                shutil.rmtree(os.path.join('saves', name), ignore_errors=True)
                 self.load_list_projects()
                 self.label_name_project.setText("")
                 self.edit_btn.hide()

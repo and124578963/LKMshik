@@ -52,6 +52,7 @@ def base_namespace(**overrides) -> dict:
         "List": List,
         "Tuple": Tuple,
         "normalize_number": load_normalize_number(),
+        "volume_averaged_density": load_function("volume_averaged_density"),
         "Secrets": SimpleNamespace(password="test"),
         "get_suhoi_type": lambda: "1",
     }
@@ -62,6 +63,12 @@ def base_namespace(**overrides) -> dict:
 def load_normalize_number():
     node = _find(_UI_ELEMENTS.body, ast.FunctionDef, "normalize_number")
     return _exec(node, {"Decimal": Decimal}, "common/ui_elements.py")
+
+
+def load_function(name: str):
+    """Модульная функция recepture.py без внешних зависимостей (только Decimal)."""
+    node = _find(_RECEPTURE.body, ast.FunctionDef, name)
+    return _exec(node, {"Decimal": Decimal}, "recepture.py")
 
 
 def load_class(name: str, namespace: dict):

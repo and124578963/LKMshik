@@ -29,8 +29,14 @@ You can check the source code for security and build the .exe file yourself.
 *   `reactives.db`: SQLite database for reagents.
 
 ## Prerequisites
-*   python 3.8.*
-*   `pip install -r ./requirements.txt`
+*   Python 3.11+ (Windows, macOS, Linux). Microsoft Word is not required: export to .docx works via `python-docx`.
+*   Install dependencies and run from the project folder (the app reads `reactives.db` and `saves/` from the current directory):
+    ```bash
+    python3 -m venv .venv
+    .venv/bin/pip install -r requirements.txt
+    .venv/bin/python main.py
+    ```
+    On Windows use `.venv\Scripts\pip` and `.venv\Scripts\python`.
 
 ## Tests
 Calculation tests don't need PyQt5, Windows or the reagent database:
@@ -38,16 +44,16 @@ Calculation tests don't need PyQt5, Windows or the reagent database:
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest
 ```
-Expected values follow the document "Формулы, применяемые в ЛКМщик от 01.06.2025" (formula numbers are referenced in the tests).
+Expected values follow [docs/formulas.md](docs/formulas.md) (formula numbers are referenced in the tests).
 Tests marked `xfail` are known bugs; once a bug is fixed, the test starts passing and the `xfail` mark must be removed.
 
-## Build Project to .exe
+## Build executable
 1.  Run the command:
     ```bash
     pyinstaller "./main.spec"
     ```
-2.  An .exe file will appear in the `dist` folder.
-3.  Take this .exe file and place it in a folder along with the other files from the repository: `reactives.db`, `import.xlsx`, `saves`, `media`, `backup`.
+2.  The executable (`.exe` on Windows) will appear in the `dist` folder.
+3.  Take this file and place it in a folder along with the other files from the repository: `reactives.db`, `import.xlsx`, `saves`, `media`, `backup`.
 
 ## Roadmap / To-Do (Priority Tasks)
 *   Normalize data in the database.

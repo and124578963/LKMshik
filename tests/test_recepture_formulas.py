@@ -93,7 +93,7 @@ def test_accurate_density_overrides_calculated(make_model):
 def _volume_suhoi(density, suhoi_percent):
     # летучие: ксилол 18 г (0.87), растворитель алкида 16 г (0.8), растворитель сиккатива 0.5 г (0.8)
     volatile = {0.87: 18, 0.8: 40 * 0.4 + 1 * 0.5}
-    rho_volatile = sum(rho * m for rho, m in volatile.items()) / sum(volatile.values())  # (4.3)
+    rho_volatile = sum(volatile.values()) / sum(m / rho for rho, m in volatile.items())  # (4.3)
     v_material = 100 / density                                                          # (4.4)
     v_volatile = (100 - suhoi_percent) / rho_volatile                                   # (4.2)
     return (v_material - v_volatile) / v_material * 100                                 # (4.1)
@@ -144,10 +144,10 @@ def test_oil(enamel):
     assert to_float(enamel.oil) == approx((20 * 20 + 20 * 25) / 40)
 
 
-# (8) КОКП = 100 / (1 + М_см·Σρ_i x_i / (100·Σρ_по x_по)); Q = ОКП/КОКП
+# (8) КОКП = 100 / (1 + М_см·ρ_пиг / (100·ρ_по)), плотности усреднены через объёмы; Q = ОКП/КОКП
 def test_kokp(enamel):
-    rho_pigm = (20 * 4.0 + 20 * 2.7) / 40
-    rho_film = (24 * 1.1 + 1 * 1.05) / 25
+    rho_pigm = 40 / (20 / 4.0 + 20 / 2.7)
+    rho_film = 25 / (24 / 1.1 + 1 / 1.05)
     expected = 100 / (1 + 22.5 * rho_pigm / (100 * rho_film))
     assert to_float(enamel.kokp) == approx(expected)
 
@@ -198,3 +198,27 @@ def test_clear_lacquer_has_zero_pigment_params(make_model, info_messages):
     assert info_messages == []
     for attr in ("degree_pigm", "okp", "oil", "hiding_pigm", "hiding_dry", "hiding_wet", "philum"):
         assert to_float(getattr(model, attr)) == 0, attr
+
+
+# Усреднение плотностей через объёмы: ρ = Σm / Σ(m/ρ)
+def test_volume_averaged_density():
+    from decimal import Decimal as D
+    from tests.legacy import load_function
+    avg = load_function("volume_averaged_density")
+    assert float(avg([(D(20), D(4)), (D(20), D("2.7"))])) == approx(40 / (20 / 4 + 20 / 2.7))
+    assert avg([]) == 0
+    assert avg([(D(0), D(0)), (D(5), D(2))]) == 2  # компонент с нулевой массой пропускается
+
+
+def test_component_without_data_reports_error_and_keeps_numbers(make_model, info_messages):
+    """Плотность 0 у компонента: сообщение об ошибке, а все характеристики остаются числами
+    (раньше после load_data там оставались строки и падал вывод в интерфейс)."""
+    from decimal import Decimal as D
+    model = make_model(ENAMEL, count=False)
+    model.density = "1,23"  # так выглядят значения после load_data
+    model.component_list.append(("Пигмент без данных", "5"))
+    model.category_list.append("Pigments")
+    model.all_count()
+    assert info_messages and "плотности" in info_messages[0]
+    for attr in ("price", "suhoi", "density", "okp", "kokp", "volume_suhoi", "hiding_wet"):
+        assert isinstance(getattr(model, attr), D), attr

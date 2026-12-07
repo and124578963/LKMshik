@@ -67,3 +67,36 @@ def test_delta_e_passes_rgb_in_order(make_model):
     with patch.dict(type(model).count_delta_e_color.__globals__, color_kit=RecordingColorKit):
         model.count_delta_e_color()
     assert RecordingColorKit.calls[0] == pytest.approx([0x10 / 255, 0x20 / 255, 0x30 / 255])
+
+
+@pytest.mark.parametrize("rgb, lab", [
+    ((1, 1, 1), (100.0, 0.0, 0.0)),
+    ((0, 0, 0), (0.0, 0.0, 0.0)),
+    ((1, 0, 0), (53.24, 80.09, 67.20)),   # эталонные значения skimage.color.rgb2lab
+    ((0, 0, 1), (32.30, 79.19, -107.86)),
+])
+def test_rgb2lab(rgb, lab):
+    from common.color import rgb2lab
+    assert rgb2lab(rgb) == pytest.approx(lab, abs=0.02)
+
+
+def test_delta_e_value(make_model):
+    from common import color
+    model = make_model([], count=False)
+    model.project_color = "#ffff0000"
+    model.recepture_color = "#ff0000ff"
+    with patch.dict(type(model).count_delta_e_color.__globals__, color_kit=color):
+        delta = float(model.count_delta_e_color().replace(",", "."))
+    # CIE76 между красным и синим: √((53,24−32,30)² + (80,09−79,19)² + (67,20+107,86)²)
+    assert delta == pytest.approx(176.3, abs=0.1)
+
+
+@pytest.mark.parametrize("rgb", [(1, 1, 1), (0, 0, 0), (1, 0, 0), (0.2, 0.5, 0.8), (0.9, 0.1, 0.6)])
+def test_lab2rgb_round_trip(rgb):
+    from common.color import lab2rgb, rgb2lab
+    assert lab2rgb(rgb2lab(rgb)) == pytest.approx(rgb, abs=1e-4)
+
+
+def test_lab2rgb_clips_out_of_gamut():
+    from common.color import lab2rgb
+    assert all(0 <= c <= 1 for c in lab2rgb((50, 127, -128)))

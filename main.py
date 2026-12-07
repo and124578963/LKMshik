@@ -3,7 +3,6 @@ import os
 import shutil
 
 import logging
-import win32com
 from PyQt5 import QtGui, QtWidgets
 from PyQt5.QtGui import QFontDatabase
 from PyQt5.QtWidgets import QApplication, QMainWindow
@@ -24,8 +23,8 @@ class MainWindow(QMainWindow):
         # self.set_state("activation") отключена активация
         self.set_state("register")
 
-        id = QFontDatabase.addApplicationFont(BASE_DIR.replace("\\", "/") + '/files/Roboto-Regular.ttf')
-        id2 = QFontDatabase.addApplicationFont(BASE_DIR.replace("\\", "/") + '/files/Roboto-Medium.ttf')
+        id = QFontDatabase.addApplicationFont(os.path.join(BASE_DIR, 'files', 'Roboto-Regular.ttf'))
+        id2 = QFontDatabase.addApplicationFont(os.path.join(BASE_DIR, 'files', 'Roboto-Medium.ttf'))
         if id == -1 and id2 == -1:
             print('Шрифты Roboto не установлены')
             logging.error("Шрифты Roboto не установлены")
@@ -68,10 +67,6 @@ def except_hook(cls, exception, traceback):
 
 if __name__ == "__main__":
     import sys
-    try:
-        shutil.rmtree(win32com.__gen_path__ + '\\00020905-0000-0000-C000-000000000046x0x8x5')
-    except Exception as e:
-        pass
 
     logging.basicConfig(filename='./errors.log', filemode='w', level=logging.INFO,
                         format="%(asctime)s;%(levelname)s;%(message)s",

@@ -13,6 +13,7 @@ CATALOG = {
     # Pigments
     "TiO2": dict(price=300, density=4.0, maslo=20, hiding=40),
     "Сажа": dict(price=900, density=1.8, maslo=100, hiding=5),
+    "Пигмент без данных": dict(price=0, density=0, maslo=0, hiding=0),  # не заполнен в «Моя лаборатория»
     # Fillers
     "Мел": dict(price=20, density=2.7, maslo=25),
     "Тальк": dict(price=40, density=2.8, maslo=45),

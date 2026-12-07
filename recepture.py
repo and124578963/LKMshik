@@ -8,7 +8,6 @@ from functools import reduce
 from textwrap import wrap
 
 import docx
-from win32com import client
 
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -28,9 +27,22 @@ import xml.etree.ElementTree as ET
 import requests
 from newReactives import InfoWindow, DarkBtn_Ui
 from common.settings import get_suhoi_type, update_config_param
-from skimage import color as color_kit
+from common import color as color_kit
 
 BASE_DIR = os.path.dirname(__file__)
+
+
+def volume_averaged_density(mass_density_pairs) -> Decimal:
+    """Средняя плотность смеси при аддитивности объёмов: ρ = Σm / Σ(m/ρ).
+
+    mass_density_pairs — пары (масса, плотность). Компоненты с нулевой массой пропускаются.
+    Для пустой смеси возвращает 0.
+    """
+    pairs = [(m, rho) for m, rho in mass_density_pairs if m != 0]
+    total_mass = sum((m for m, _ in pairs), Decimal(0))
+    if total_mass == 0:
+        return Decimal(0)
+    return total_mass / sum((m / rho for m, rho in pairs), Decimal(0))
 
 class ReceptureWindow(QtWidgets.QWidget):
 
@@ -1630,6 +1642,11 @@ class ReceptureDataModel:
 
     def all_count(self):
         info_text = ""
+        # Сбрасываем характеристики: после load_data в них строки из файла, и если какой-то
+        # расчет упадет, в интерфейс должен попасть 0, а не старое строковое значение
+        for attr in ("price", "suhoi", "degree_pigm", "oil", "const_pigm", "hiding_pigm", "hiding_wet",
+                     "hiding_dry", "philum", "okp", "kokp", "okp_kokp", "density", "volume_suhoi"):
+            setattr(self, attr, Decimal(0))
         self.count_mass()
         self.create_category_objs()
 
@@ -1802,28 +1819,14 @@ class ReceptureDataModel:
                 lkm_volume = 0
         # print('лкм объем:'+str(lkm_volume))
 
-        all_solvent_mass = Decimal(0)
-        list_same = self.list_of_film_objects + self.list_of_hardener_objects + \
-                    self.list_of_pigmpast_objects + self.list_of_solvent_objects
-        for i in list_same:
-            all_solvent_mass += i.mass * (Decimal(1.0) - i.suhoi)
-
-        for i in self.list_of_additive_objects:
-            if i.density_solvent > 0:
-                all_solvent_mass += i.mass * (Decimal(1.0) - i.suhoi)
-
-        # print('масса растворителя:' + str(all_solvent_mass))
-
-        density_solvent = Decimal(0)
-        if all_solvent_mass != Decimal(0):
-            for i in list_same:
-                i = i.mass * (Decimal(1.0) - i.suhoi) * i.density_solvent / all_solvent_mass
-                density_solvent += i
-            for i in self.list_of_additive_objects:
-                if i.density_solvent > 0:
-                    i = i.mass * (Decimal(1.0) - i.suhoi) * i.density_solvent / all_solvent_mass
-                    density_solvent += i
-        else:
+        # (4.3) Плотность летучих — усреднение через объёмы: ρ = Σm / Σ(m/ρ).
+        # Компоненты без указанной плотности растворителя в усреднении не участвуют.
+        volatile = self.list_of_film_objects + self.list_of_hardener_objects + \
+                   self.list_of_pigmpast_objects + self.list_of_solvent_objects + self.list_of_additive_objects
+        volatile = [(i.mass * (Decimal(1) - i.suhoi), i.density_solvent)
+                    for i in volatile if i.density_solvent > 0]
+        density_solvent = volume_averaged_density(volatile)
+        if density_solvent == Decimal(0):
             self.volume_suhoi = Decimal(0)
             return
 
@@ -2005,8 +2008,6 @@ class ReceptureDataModel:
         all_maslo = self.oil
         filler_and_pigm_mass = Decimal(0)
         film_mass = Decimal(0)
-        filler_and_pigm_density = Decimal(0)
-        film_density = Decimal(0)
 
         for i in self.list_of_pigment_objects:
             filler_and_pigm_mass += i.mass
@@ -2030,32 +2031,18 @@ class ReceptureDataModel:
             self.kokp = Decimal(0)
             return
 
-        for i in self.list_of_pigment_objects:
-            filler_and_pigm_density += ((i.mass * i.density)
-                                        / filler_and_pigm_mass)
-        for i in self.list_of_filler_objects:
-            filler_and_pigm_density += ((i.mass * i.density)
-                                        / filler_and_pigm_mass)
-        for i in self.list_of_pigmpast_objects:
-            filler_and_pigm_density += ((i.mass * i.suhoi_pigm
-                                         * i.density_pigm) / filler_and_pigm_mass)
-
-        for i in self.list_of_film_objects:
-            film_density += ((i.mass * i.suhoi
-                              * i.density_dry) / film_mass)
-        for i in self.list_of_hardener_objects:
-            film_density += ((i.mass_for_params * i.suhoi
-                              * i.density_dry) / film_mass)
-        for i in self.list_of_solvent_objects:
-            film_density += ((i.mass * i.suhoi
-                              * i.density) / film_mass)
-        for i in self.list_of_pigmpast_objects:
-            film_density += ((i.mass * i.suhoi_film
-                              * i.density_dry) / film_mass)
-        for i in self.list_of_additive_objects:
-            if i.type.lower() == 'пластификатор':
-                film_density += ((i.mass * i.suhoi
-                                  * i.density) / film_mass)
+        # (8) Средние плотности пигментной части и сухой плёнки — усреднение через объёмы
+        filler_and_pigm_density = volume_averaged_density(
+            [(i.mass, i.density) for i in self.list_of_pigment_objects + self.list_of_filler_objects] +
+            [(i.mass * i.suhoi_pigm, i.density_pigm) for i in self.list_of_pigmpast_objects]
+        )
+        film_density = volume_averaged_density(
+            [(i.mass * i.suhoi, i.density_dry) for i in self.list_of_film_objects] +
+            [(i.mass_for_params * i.suhoi, i.density_dry) for i in self.list_of_hardener_objects] +
+            [(i.mass * i.suhoi_film, i.density_dry) for i in self.list_of_pigmpast_objects] +
+            [(i.mass * i.suhoi, i.density) for i in self.list_of_additive_objects
+             if i.type.lower() == 'пластификатор']
+        )
 
         try:
             kokp = 100 / (1 + ((all_maslo * filler_and_pigm_density) / (100 * film_density)))
@@ -3724,32 +3711,17 @@ class WordExport:
             name_for_file = self.name.replace(' ', "_")
             if dialog.exec():
                 new_file = dialog.selectedFiles()[0]
-                new_file = f"{new_file}\\{name_for_file}.docx"
+                new_file = os.path.join(new_file, f"{name_for_file}.docx")
             else:
                 return
 
-            forma = os.path.join(BASE_DIR, 'files\\forma.docx')
-            shutil.copy2(forma, new_file)
-            # new_file = os.path.abspath(f'documents\{self.name}.docx')
-
-            word = client.gencache.EnsureDispatch('Word.Application')
-            doc = word.Documents.Open(new_file)
-            table = doc.Tables(2)  # создаем строки в  таблице компонентов
-            for i in range(len(self.component_list) + 1):
-                table.Rows.Add()
-
-            table = doc.Tables(3)  # создаем строки в экспериментальной таблице
-            for i in range(len(self.experiment_list)):
-                table.Rows.Add()
-
-            table = doc.Tables(4)  # создаем строки в расчетной таблице
-            for i in range(len(count_names)):
-                table.Rows.Add()
-
-            doc.Close(True)
-            word.Application.Quit()
-
-            doc = docx.Document(new_file)
+            doc = docx.Document(os.path.join(BASE_DIR, 'files', 'forma.docx'))
+            # добавляем строки: таблица компонентов (+ строка «Итого»), экспериментальная и расчетная
+            for table, rows in ((doc.tables[1], len(self.component_list) + 1),
+                                (doc.tables[2], len(self.experiment_list)),
+                                (doc.tables[3], len(count_names))):
+                for _ in range(rows):
+                    table.add_row()
 
             doc.paragraphs[0].add_run(self.name)
             tables = doc.tables
@@ -3809,7 +3781,7 @@ class WordExport:
             cell.text = 'Заметки:\n' + note
 
             doc.save(new_file)
-            os.startfile(new_file)
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(new_file))
 
     def get_components_list(self):
         components_list = self.data_model.component_list
