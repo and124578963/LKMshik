@@ -103,6 +103,7 @@ def test_main_menu_actions(main_window, recorder):
     menu_bars += w.findChildren(QtWidgets.QMenuBar)
     assert menu_bars, "нет строки меню"
     report = h.ClickReport()
+    before = h.top_levels()
     for bar in menu_bars:
         for action in bar.actions():
             if action.menu() is not None:
@@ -111,5 +112,40 @@ def test_main_menu_actions(main_window, recorder):
     names = " ".join(report.clicked)
     for expected in ("Моя лаборатория", "Найти", "Настройки", "О программе"):
         assert expected in names, f"нет пункта меню «{expected}»: {names}"
-    assert any(kind.startswith("QMessageBox.about") for kind, _ in recorder.calls)
+    # «Настройки…» и «О программе» открывают диалог настроек приложения (страницы «Профиль»/«О программе»)
+    assert any(type(x).__name__ == "AppSettingsDialog" for x in h.new_windows(before))
     assert any(kind == "openUrl" for kind, _ in recorder.calls)
+
+
+def _app_settings(page: str = "appearance"):
+    from windows.app_settings import AppSettingsDialog
+    return h.show(AppSettingsDialog(None, page))
+
+
+def test_app_settings_pages_and_buttons(ui_env, recorder):
+    """Настройки приложения (бывшие WindowSettings/ApplicationInfo): все разделы сайдбара, наведение,
+    безопасные кнопки (без «Закрыть», очистки корзины и сброса пути к базе)."""
+    w = _app_settings()
+    pages = []
+    for owner in h.tab_pages(w):
+        if owner is not None:
+            pages.append(w.current_page())
+            h.hover_all(w)
+    assert {"appearance", "data", "privacy", "profile", "about"} <= set(pages), pages
+    skip = ("закрыть", "очист", "по умолчанию")
+    report = h.click_all(w, skip=lambda b: any(s in h.button_label(b).lower() for s in skip))
+    labels = " ".join(report.clicked)
+    assert "Создать сейчас" in labels and "Открыть" in labels, report
+    assert any(kind == "openUrl" for kind, _ in recorder.calls)
+
+
+def test_app_settings_theme_radio(ui_env):
+    """Радиокнопки темы в «Внешнем виде» переключают тему, и наоборот — смена темы отмечает кнопку."""
+    from common import theme
+    w = _app_settings("appearance")
+    w.theme_buttons["dark"].click()
+    h.process_events()
+    assert theme.current_mode() == "dark"
+    theme.set_mode("light")
+    h.process_events()
+    assert w.theme_buttons["light"].isChecked()

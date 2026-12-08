@@ -31,11 +31,33 @@ def _select_examples(window):
 
 
 def group_projects() -> List[QtWidgets.QWidget]:
-    """Окна экрана проектов: добавить/изменить проект, настройки, инфо, поиск, лаборатория, график."""
+    """Окна экрана проектов: новый/изменить проект, настройки, лаборатория, график."""
     w = _main("main")
     _select_examples(w)
     report = h.click_all(w)
-    return report.opened
+    windows = list(report.opened)
+    return windows
+
+
+def group_project_edit() -> List[QtWidgets.QWidget]:
+    """«Изменить проект» (диалог проекта один на приложение, поэтому отдельная группа)."""
+    w = _main("main")
+    _select_examples(w)
+    edit = h.find_buttons(w, "изменить проект")
+    assert edit, "нет кнопки «Изменить проект»"
+    return h.click_and_collect(edit[0])
+
+
+def group_settings() -> List[QtWidgets.QWidget]:
+    """Настройки приложения (профиль, вид, о программе) — из меню «Настройки…» главного окна."""
+    w = _main("main")
+    before = h.top_levels()
+    bars = [b for b in QtWidgets.QApplication.topLevelWidgets() if isinstance(b, QtWidgets.QMenuBar)]
+    actions = h.find_actions(w, "настройки") + [a for b in bars for a in h.find_actions(b, "настройки")]
+    assert actions, "нет пункта меню «Настройки…»"
+    actions[0].trigger()
+    h.process_events()
+    return h.new_windows(before)
 
 
 def group_lab() -> List[QtWidgets.QWidget]:
@@ -85,6 +107,8 @@ def group_recipe() -> List[QtWidgets.QWidget]:
 GROUPS: Dict[str, Callable[[], List[QtWidgets.QWidget]]] = {
     "main": group_main,
     "projects": group_projects,
+    "project_edit": group_project_edit,
+    "settings": group_settings,
     "lab": group_lab,
     "cards": group_cards,
     "recipe": group_recipe,
@@ -96,29 +120,31 @@ def window_id(window: QtWidgets.QWidget) -> str:
     if name == "MainWindow":
         title = window.windowTitle().lower()
         return "MainWindow:" + ("entry" if "вход" in title else "register" if "создание" in title else "projects")
-    if name in ("ComponentCard",):
-        return f"{name}:{window.windowTitle().split(' - ')[-1]}"
+    if name == "ComponentCard":
+        return f"{name}:{window.windowTitle().replace('[*]', '').split(' — ')[-1].strip()}"
+    if name == "ProjectDialog":
+        return name + (":new" if "нов" in window.windowTitle().lower() else ":edit")
     return name
 
 
 def open_group(group: str) -> List[QtWidgets.QWidget]:
-    windows = [w for w in GROUPS[group]() if w.isVisible()]
+    import shiboken6
+    windows = [w for w in GROUPS[group]() if shiboken6.isValid(w) and w.isVisible()]
     h.process_events()
     return windows
 
 
-CARD_TITLES = ["Растворители", "Пигменты", "Пигментные пасты", "Наполнители", "Пленкообразователи",
+CARD_TITLES = ["Растворители", "Пигменты", "Пигментные пасты", "Наполнители", "Плёнкообразователи",
                "Функц. добавки", "Отвердители", "Поставщики"]
 
 # Все известные окна: id → группа, в которой оно открывается
 WINDOWS: Dict[str, str] = {
     "MainWindow:entry": "main",
     "MainWindow:projects": "main",
-    "AddProjectWindow": "projects",
-    "WindowSettings": "projects",
-    "ApplicationInfo": "projects",
-    "SearchReceptureByComponent": "projects",
-    "DrawGraf": "projects",
+    "ProjectDialog:new": "projects",
+    "ProjectDialog:edit": "project_edit",
+    "IterationChart": "projects",
+    "AppSettingsDialog": "settings",
     "MyComponentsUi": "lab",
     "SettingsWindow": "lab",
     "EditComponentCard": "lab",
@@ -131,7 +157,7 @@ WINDOWS: Dict[str, str] = {
     "CountReceptureConstant": "recipe",
     "CountReceptureCombo": "recipe",
     "PhilumWindow": "recipe",
-    "ChoiceColor": "recipe",
+    "RecipeColorDialog": "recipe",
     "SaveAsWindow": "recipe",
 }
 

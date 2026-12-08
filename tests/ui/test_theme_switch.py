@@ -13,18 +13,7 @@ from tests.ui import helpers as h
 from tests.ui import windows
 
 LEGACY = "локальные setStyleSheet со светлым фоном — в тёмной теме окно остаётся светлым"
-KNOWN_LIGHT_IN_DARK = {
-    "MainWindow:projects": f"{LEGACY} (projects.py; B2)",
-    "SearchReceptureByComponent": f"{LEGACY} (projects.py; B2)",
-    "ApplicationInfo": f"{LEGACY} (projects.py; B2)",
-    "MyComponentsUi": f"{LEGACY} (newReactives.py; B3)",
-    "ComponentCard:Функц. добавки": f"{LEGACY} (component_card.py; B3)",
-    "ReceptureSettings": f"{LEGACY} (recepture.py; B1)",
-    "CountAdditiveWindow": f"{LEGACY} (recepture.py; B1)",
-    "CountHardenerWindow": f"{LEGACY} (recepture.py; B1)",
-    "RecountOnMaslo": f"{LEGACY} (recepture.py; B1)",
-    "CountReceptureCombo": f"{LEGACY} (recepture.py; B1)",
-}
+KNOWN_LIGHT_IN_DARK: dict = {}  # окна волны 2 перекрашиваются; новые проблемы — сюда с file:line
 
 
 def lightness(window: QtWidgets.QWidget) -> float:

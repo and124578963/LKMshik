@@ -54,20 +54,73 @@ def test_open_recipe(ui_env, project, iteration, name):
         w.grab()
 
 
+# Параметры компонентов примеров, которых нет в reactives.db по умолчанию (там нули): типичные
+# справочные значения — только чтобы расчёт рецептур-примеров проходил целиком.
+SEED_UPDATE = {
+    ("Solvents", "О-Ксилол"): {"density": "0,88"},
+    ("pigments", "Диоксид титана (рутил)"): {"density": "4,1", "maslo": "18", "hiding": "40"},
+    ("pigments", "Технический углерод"): {"density": "1,8", "maslo": "100", "hiding": "5"},
+    ("Additives", "Диспергатор N01K"): {"density": "1,05"},
+    ("Additives", "Attdry 69"): {"density": "1,0"},
+    ("Films", "Акриловая смола A 077"): {"density": "1,0", "density_dry": "1,15", "suhoi": "0,6"},
+}
+SEED_INSERT = {  # наполнители примеров, которых нет в базе
+    ("Fillers", "Мрамор"): {"density": "2,7", "maslo": "15"},
+    ("Fillers", "Слюда мусковит"): {"density": "2,8", "maslo": "50"},
+    ("Fillers", "Бентонит"): {"density": "2,4", "maslo": "60"},
+}
+# Опечатка в файле примера: «Технический углеродr» нет в базе (данные saves/, не ошибка приложения)
+SAMPLE_TYPOS = {"Технический углеродr"}
+
+
+@pytest.fixture
+def seeded_db(ui_env):
+    """Копия базы стенда с заполненными параметрами компонентов примеров; после теста — исходная."""
+    import shutil
+    import sqlite3
+    from common.settings import get_database_path
+    path = get_database_path()
+    backup = path + ".orig"
+    shutil.copyfile(path, backup)
+    with sqlite3.connect(path) as conn:
+        for (table, name), values in SEED_UPDATE.items():
+            sets = ", ".join(f"{k} = ?" for k in values)
+            cur = conn.execute(f"UPDATE {table} SET {sets} WHERE Name = ?", [*values.values(), name])
+            assert cur.rowcount, f"нет {name} в {table}"
+        for (table, name), values in SEED_INSERT.items():
+            columns = ["Name", *values]
+            conn.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                         [name, *values.values()])
+    yield path
+    shutil.move(backup, path)
+
+
 @pytest.mark.parametrize("project,iteration,name", RECIPES, ids=["/".join(r) for r in RECIPES])
-def test_recipe_calculates(ui_env, recorder, project, iteration, name):
-    """Кнопка «Рассчитать» на рецептуре-примере считает без сообщения об ошибке."""
+def test_recipe_calculates(seeded_db, recorder, project, iteration, name):
+    """«Рассчитать» на рецептуре-примере (база с заполненными параметрами): все характеристики посчитаны,
+    без модальных сообщений; баннер «не рассчитано» пуст."""
     w = recipe_window(project, iteration, name)
     buttons = [b for b in h.visible_buttons(w) if "рассчитать" in b.text().lower()]
     assert buttons, "нет кнопки «Рассчитать»"
     recorder.clear()
     buttons[0].click()
     h.process_events()
-    errors = [text for kind, text in recorder.calls if "ошибк" in text.lower()]
-    if errors:
-        # Не исключение, а сообщение пользователю: у компонентов примера в reactives.db по умолчанию
-        # нулевая плотность или их там нет (Мрамор, Диоксид титана (рутил), О-Ксилол…)
-        pytest.xfail("расчёт примера с базой по умолчанию: " + " | ".join(t.replace("\n", " ") for t in errors))
+    data = w.recepture_data
+    assert not [text for kind, text in recorder.calls if "ошибк" in text.lower()]
+    assert not data.calc_errors, (data.calc_errors, data.problems)
+    assert not data.problems, data.problems
+    assert not data.failed_properties, data.failed_properties
+    assert set(data.unresolved) <= SAMPLE_TYPOS, data.unresolved
+
+
+def test_recipe_reports_missing_data(ui_env):
+    """База по умолчанию (нулевые плотности): расчёт не падает, а перечисляет, каких данных не хватает (U-06)."""
+    w = recipe_window(*MAIN_RECIPES[0])
+    w.count_all()
+    h.process_events()
+    data = w.recepture_data
+    assert data.calc_errors and data.problems
+    assert "не указано" in w.problems_text()
 
 
 def test_new_recipe(ui_env):

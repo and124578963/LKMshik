@@ -11,14 +11,7 @@ import pytest
 from tests.ui import helpers as h
 from tests.ui import windows
 
-CARD = "ComponentCard: мин. высота 725 > 640 (вкладки без прокрутки) и позиция y<0 (change_position_window(0, -200)); B3"
-KNOWN_BAD = {
-    "MyComponentsUi": "resize(1200, 800) больше экрана 1280×720 (U-01); B3",
-    "EditComponentCard": "позиция y<0: change_position_window(self, 0, -200) в ComponentCard.__init__; B3",
-    **{f"ComponentCard:{t}": CARD for t in windows.CARD_TITLES},
-    "CountReceptureConstant": "открывается в (220,120) шириной 1100 — правый край за экраном 1280; B1",
-    "CountReceptureCombo": "открывается в (220,120) шириной 1165 — правый край за экраном 1280; B1",
-}
+KNOWN_BAD: dict = {}  # все окна после редизайна (волна 2) помещаются; новые проблемы — сюда с file:line
 
 
 def _params():
