@@ -172,6 +172,9 @@ class MainWindow(QMainWindow):
         return call
 
     def _update_actions(self, state: str):
+        self.logged_in = state == "main"
+        if self.settings_dialog is not None:
+            self.settings_dialog.set_locked(not self.logged_in)
         for action in self._main_actions:
             action.setEnabled(state == "main")
 
@@ -198,7 +201,8 @@ class MainWindow(QMainWindow):
             self.settings_dialog.activateWindow()
             return self.settings_dialog
         from windows.app_settings import AppSettingsDialog
-        dialog = AppSettingsDialog(self, page=page or "appearance")
+        dialog = AppSettingsDialog(self, page=page or "appearance",
+                                   locked=not getattr(self, "logged_in", False))
         dialog.dataRestored.connect(self._on_data_restored)
         # WA_DeleteOnClose: после закрытия объект удаляется, ссылку сбрасывает destroyed
         dialog.destroyed.connect(self._forget_settings_dialog)

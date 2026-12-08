@@ -238,6 +238,16 @@ def _resolve(item: Union[TrashItem, str]) -> TrashItem:
     raise TrashError(f"В корзине нет элемента {item!r}")
 
 
+def _fresh(item: Union[TrashItem, str]) -> TrashItem:
+    """Запись из индекса по id: у объекта, сохранённого раньше (например, в кнопке «Отменить»),
+    путь мог устареть после :func:`relocate`."""
+    item_id = item.id if isinstance(item, TrashItem) else item
+    for i in _load_index():
+        if i.id == item_id:
+            return i
+    return _resolve(item)
+
+
 def _new_id() -> str:
     return _now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
 
@@ -382,7 +392,7 @@ def restore(item: Union[TrashItem, str]) -> TrashItem:
     from sqlitedict import SqliteDict
 
     with _lock:
-        item = _resolve(item)
+        item = _fresh(item)
         base = _item_dir(item.id)
         if item.is_key:
             src = base / VALUE_FILE
@@ -430,6 +440,30 @@ def delete_permanently(item: Union[TrashItem, str]) -> None:
     """Удалить элемент из корзины навсегда. Вызывать только после явного подтверждения."""
     with _lock:
         _discard(_resolve(item))
+
+
+def relocate(old_dir: str, new_dir: str) -> int:
+    """Папку переименовали (например, проект): поправить ``original_path`` у элементов внутри неё.
+
+    Без этого «Отменить»/«Восстановить» после переименования воссоздавали бы папку со старым именем.
+    Возвращает число исправленных элементов.
+    """
+    old_abs = os.path.abspath(old_dir)
+    new_abs = os.path.abspath(new_dir)
+    changed = 0
+    with _lock:
+        items = _load_index()
+        updated = []
+        for item in items:
+            path = os.path.abspath(item.original_path)
+            if path == old_abs or path.startswith(old_abs + os.sep):
+                item = replace(item, original_path=new_abs + path[len(old_abs):])
+                _atomic_write_json(_item_dir(item.id) / ITEM_META, asdict(item))
+                changed += 1
+            updated.append(item)
+        if changed:
+            _write_index(updated)
+    return changed
 
 
 def list_items(kind: Optional[str] = None) -> List[TrashItem]:

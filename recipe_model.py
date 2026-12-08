@@ -353,6 +353,12 @@ class ReceptureDataModel:
         self.all_count(notify=False)
         record = self.to_record()
         with SqliteDict(paths.saves_path(self.project, self.iteration)) as mydict:
+            # Порядок карточек мог измениться на экране проектов, пока окно было открыто — берём текущий из файла
+            current = mydict.get(self.name)
+            if save_as is None and isinstance(current, list) and current and isinstance(current[-1], dict):
+                if "position" in current[-1]:
+                    record[-1]["position"] = current[-1]["position"]
+                    self.configs["position"] = current[-1]["position"]
             mydict[self.name] = record
             mydict.commit()
         self.exists = True

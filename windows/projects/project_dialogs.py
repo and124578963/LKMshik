@@ -214,7 +214,9 @@ class ProjectDialog(QtWidgets.QDialog):
         """Текст ошибки имени (и показ её под полем) или None."""
         name = self.name_edit.text()
         existing = paths.list_projects()
-        error = store.name_error(name, store.KIND_PROJECT, existing, current=self.project)
+        unchanged = bool(self.project) and store.normalize_name(name) == self.project
+        # Старый проект с именем, которое теперь запрещено, всё равно можно редактировать — проверяем только новое имя
+        error = None if unchanged else store.name_error(name, store.KIND_PROJECT, existing, current=self.project)
         if error is None and self.project and store.normalize_name(name) != self.project:
             if store.is_reserved(self.project):
                 error = f"Встроенный проект «{self.project}» нельзя переименовать."

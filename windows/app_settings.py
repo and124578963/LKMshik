@@ -131,8 +131,13 @@ class AppSettingsDialog(QtWidgets.QDialog):
     #: Сменился файл базы компонентов.
     databaseChanged = QtCore.Signal(str)
 
-    def __init__(self, parent: Optional[QtWidgets.QWidget] = None, page: str = "appearance"):
+    # Разделы, недоступные до входа: в них данные пользователя (корзина, база реактивов, профиль)
+    LOCKED_PAGES = ("data", "profile")
+
+    def __init__(self, parent: Optional[QtWidgets.QWidget] = None, page: str = "appearance",
+                 locked: bool = False):
         super().__init__(parent)
+        self.locked = False
         self.setWindowTitle("Настройки")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setMinimumSize(640, 440)
@@ -187,6 +192,7 @@ class AppSettingsDialog(QtWidgets.QDialog):
         outer.addWidget(footer)
 
         theme.manager().modeChanged.connect(self._sync_theme)
+        self.set_locked(locked)
         self.show_page(page)
 
     # ------------------------------------------------------------------ каркас
@@ -202,8 +208,19 @@ class AppSettingsDialog(QtWidgets.QDialog):
         lo.addWidget(header)
         return page
 
+    def set_locked(self, locked: bool) -> None:
+        """До входа скрыть разделы с данными пользователя."""
+        self.locked = locked
+        keys = [k for k, _ in PAGES]
+        for key in self.LOCKED_PAGES:
+            self.sidebar.setRowHidden(keys.index(key), locked)
+        if locked and self.current_page() in self.LOCKED_PAGES:
+            self.show_page("appearance")
+
     def show_page(self, key: str) -> None:
         keys = [k for k, _ in PAGES]
+        if self.locked and key in self.LOCKED_PAGES:
+            key = "appearance"
         self.sidebar.setCurrentRow(keys.index(key) if key in keys else 0)
 
     def current_page(self) -> str:

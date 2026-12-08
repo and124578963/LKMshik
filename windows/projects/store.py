@@ -191,7 +191,9 @@ def load_project(project: str) -> ProjectInfo:
         return info
     with SqliteDict(path) as db:
         raw = dict(db)
-    info.encrypted = bool(raw.get(ENCRYPTED_KEY, info.encrypted))
+    # Тот же порядок, что и в recipe_model.encryption_mode: флаг → тип значений → имя (C-22)
+    from recipe_model import encryption_mode
+    info.encrypted = encryption_mode(raw, project)
     info.params = [decrypt_value(v) for v in raw.get("params", []) or []]
     info.values = [decrypt_value(v) for v in raw.get("params_value", []) or []]
     length = max(len(info.params), len(info.values))
@@ -243,6 +245,7 @@ def rename_project(old: str, new: str) -> str:
         if os.path.exists(dst):
             raise InvalidName(f"Проект с названием «{new}» уже есть.")
         os.rename(src, dst)
+    trash.relocate(src, dst)  # удалённое из проекта восстанавливается в проект с новым именем
     info.name = new
     save_project_params(info)
     return new

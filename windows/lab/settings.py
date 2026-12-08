@@ -45,7 +45,7 @@ def run_import(parent=None, file_name: Optional[str] = None) -> Optional[import_
         report = import_excel.import_file(file_name)
     except Exception as e:
         logging.error("Импорт из %s не выполнен", file_name, exc_info=True)
-        dialogs.error(parent, "Импорт не выполнен, база не изменена.", details=traceback.format_exc(),
+        dialogs.error(parent, "Импорт прерван. Листы, обработанные до ошибки, уже записаны в базу — проверьте их.", details=traceback.format_exc(),
                       informative=str(e))
         return None
     (dialogs.info if report.total and not report.sheet_errors else dialogs.warning)(
