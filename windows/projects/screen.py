@@ -276,8 +276,7 @@ class ProjectsScreen(QtWidgets.QWidget):
         for name in self.list_projects:
             _, count = store.project_counts(name)
             shown = store.display_name(name) if name == store.CURVES_PROJECT else name
-            item = QtWidgets.QListWidgetItem(shown)  # текст — для поиска набором; рисует его виджет ниже
-            item.setForeground(QtGui.QColor(0, 0, 0, 0))
+            item = QtWidgets.QListWidgetItem()  # текст рисует виджет ниже (свой текст элемента проступал бы при выделении)
             item.setData(Qt.ItemDataRole.UserRole, name)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{shown}, {count} рецептур")
             item.setSizeHint(QtCore.QSize(0, 32))
