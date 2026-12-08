@@ -141,22 +141,54 @@ def describe(button: QtWidgets.QAbstractButton) -> str:
     return f"{type(button).__name__}({label!r})"
 
 
-def tab_pages(window: QtWidgets.QWidget):
-    """Перебрать вкладки всех QTabWidget окна (yield после каждой смены вкладки)."""
-    tabs = [t for t in window.findChildren(QtWidgets.QTabWidget) if t.isVisibleTo(window)]
-    yield None
-    for tab in tabs:
-        if not shiboken6.isValid(tab):
+def _page_switchers(window: QtWidgets.QWidget):
+    """Переключатели страниц окна: QTabWidget и пары «список слева + QStackedWidget» (сайдбар настроек).
+
+    Возвращает список (count, set_index, current_index).
+    """
+    result = []
+    for tab in window.findChildren(QtWidgets.QTabWidget):
+        if tab.isVisibleTo(window):
+            result.append((tab, tab.count, tab.setCurrentIndex, tab.currentIndex))
+    lists = [v for v in window.findChildren(QtWidgets.QListWidget) if v.isVisibleTo(window)]
+    for stack in window.findChildren(QtWidgets.QStackedWidget):
+        if not stack.isVisibleTo(window) or isinstance(stack.parentWidget(), QtWidgets.QTabWidget):
             continue
-        current = tab.currentIndex()
-        for i in range(tab.count()):
-            if not shiboken6.isValid(tab):
+        for view in lists:
+            if view.count() == stack.count() > 1:
+                result.append((view, view.count, view.setCurrentRow, view.currentRow))
                 break
-            tab.setCurrentIndex(i)
+    return result
+
+
+def tab_pages(window: QtWidgets.QWidget):
+    """Перебрать страницы окна (вкладки и разделы сайдбара); yield после каждой смены страницы."""
+    switchers = _page_switchers(window)
+    yield None
+    for owner, count, set_index, current_index in switchers:
+        if not shiboken6.isValid(owner):
+            continue
+        current = current_index()
+        for i in range(count()):
+            if not shiboken6.isValid(owner):
+                break
+            set_index(i)
             process_events(1)
-            yield tab
-        if shiboken6.isValid(tab):
-            tab.setCurrentIndex(current)
+            yield owner
+        if shiboken6.isValid(owner):
+            set_index(current)
+
+
+def find_actions(window: QtWidgets.QWidget, *words: str) -> List[QtGui.QAction]:
+    """Действия меню окна (кнопок «…», контекстных), в тексте которых есть все ``words``."""
+    words = [w.lower() for w in words]
+    result = []
+    for menu in window.findChildren(QtWidgets.QMenu):
+        for action in menu.actions():
+            text = action.text().replace("&", "").lower()
+            if not action.isSeparator() and all(w in text for w in words):
+                result.append(action)
+    return result
 
 
 def trigger_menu(menu: QtWidgets.QMenu, report: ClickReport, skip: Callable[[QtGui.QAction], bool]):
@@ -312,6 +344,59 @@ class _DragEnter(QtGui.QDragEnterEvent):
 
     def source(self):
         return self._source
+
+
+def drag_item(source: QtWidgets.QWidget, target: QtWidgets.QWidget, recorder) -> bool:
+    """Перетащить виджет-элемент ``source`` (карточку) на ``target``: мышь на источнике, Drop — на цели.
+
+    Возвращает False, если перетаскивание не началось (``QDrag.exec`` не вызван).
+    """
+    start = source.rect().center()
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    E = QtCore.QEvent.Type
+    _mouse(source, E.MouseButtonPress, start, left, left)
+    drags_before = len(recorder.drags)
+    distance = QtWidgets.QApplication.startDragDistance() + 4
+    for step in (distance // 2, distance, distance * 2):
+        _mouse(source, E.MouseMove, start + QPoint(step, step), none, left)
+        if len(recorder.drags) > drags_before:
+            break
+    if len(recorder.drags) == drags_before:
+        _mouse(source, E.MouseButtonRelease, start, left, none)
+        return False
+    drag = recorder.drags[-1]
+    mime, src = drag.mimeData(), drag.source()
+    pos = target.rect().center()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        enter, move = _DragEnter(pos, mime, src), _DragMove(pos, mime, src)
+    QtWidgets.QApplication.sendEvent(target, enter)
+    QtWidgets.QApplication.sendEvent(target, move)
+    QtWidgets.QApplication.sendEvent(target, _Drop(QPointF(pos), mime, src))
+    if shiboken6.isValid(source):
+        _mouse(source, E.MouseButtonRelease, start, left, none)
+    process_events()
+    return True
+
+
+def view_rows(view: QtWidgets.QAbstractItemView) -> List[str]:
+    """Подписи строк представления: текст, а если его нет (виджет в строке) — доступный текст или UserRole."""
+    model = view.model()
+    rows = []
+    for r in range(model.rowCount(QtCore.QModelIndex())):
+        index = model.index(r, 0)
+        text = index.data(Qt.ItemDataRole.DisplayRole) or index.data(Qt.ItemDataRole.UserRole) \
+            or index.data(Qt.ItemDataRole.AccessibleTextRole) or ""
+        rows.append(str(text))
+    return rows
+
+
+def click_row(view: QtWidgets.QAbstractItemView, row: int):
+    index = view.model().index(row, 0)
+    view.scrollTo(index)
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     view.visualRect(index).center())
+    process_events()
 
 
 def overrides(widget: QtWidgets.QWidget, method: str) -> bool:

@@ -85,6 +85,22 @@ def responder(kind, text, box):
     return {"confirm": False, "ask_save": "discard", "ask_text": None}.get(kind)
 
 
+class _PopupCloser:
+    """Закрывает всплывающие меню сразу после показа (модальный QMenu.exec иначе ждёт пользователя)."""
+
+    def __new__(cls, parent):
+        from PySide6 import QtCore, QtWidgets
+
+        class Closer(QtCore.QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QtCore.QEvent.Type.Show and isinstance(obj, QtWidgets.QMenu):
+                    RECORDER.add("menu", " | ".join(a.text() for a in obj.actions() if a.text()))
+                    QtCore.QTimer.singleShot(0, obj.close)
+                return False
+
+        return Closer(parent)
+
+
 def _install_stubs(mp: pytest.MonkeyPatch, out_dir: Path):
     from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -124,6 +140,12 @@ def _install_stubs(mp: pytest.MonkeyPatch, out_dir: Path):
     mp.setattr(idlg, "getInt", staticmethod(lambda *a, **k: (0, False)))
     mp.setattr(idlg, "getDouble", staticmethod(lambda *a, **k: (0.0, False)))
     mp.setattr(QtWidgets.QMenu, "exec", lambda self, *a, **k: None)
+    # У экземпляров QMenu.exec (перегрузка со статическим вариантом) подмена класса не срабатывает:
+    # меню, открытые через menu.exec(pos), закрываются фильтром событий сразу после показа.
+    app = QtWidgets.QApplication.instance()
+    closer = _PopupCloser(app)
+    app.installEventFilter(closer)
+    mp.setattr(sys.modules[__name__], "_POPUP_CLOSER", closer, raising=False)
 
     def drag_exec(self, *a, **k):
         RECORDER.drags.append(self)
@@ -234,6 +256,10 @@ def slot_errors(request, ui_env):
         yield errors
         errors.clear()
         close_all_windows()
+        from common import theme
+        if theme.current_mode() != "light":  # кнопки окна настроек могли переключить тему
+            theme.set_mode("light")
+            process_events(1)
     finally:
         faulthandler.cancel_dump_traceback_later()
         sys.excepthook = previous

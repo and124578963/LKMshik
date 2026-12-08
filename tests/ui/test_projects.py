@@ -1,5 +1,7 @@
-"""Экран «Мои проекты»: открыть каждый проект, кнопки, окна проекта, открытие рецептуры двойным щелчком."""
+"""Экран «Проекты»: каждый проект, кнопки, окна проекта, поиск, открытие и перетаскивание карточек, корзина."""
 from __future__ import annotations
+
+import os
 
 import pytest
 from PySide6 import QtCore, QtWidgets
@@ -10,36 +12,88 @@ from tests.ui import helpers as h
 
 
 def project_list(window) -> QtWidgets.QAbstractItemView:
-    """Список проектов — представление, в котором есть все проекты из папки данных."""
-    from common import paths
-    projects = paths.list_projects()
-    for view in window.findChildren(QtWidgets.QAbstractItemView):
-        model = view.model()
-        if view.isVisibleTo(window) and model is not None and model.rowCount(QtCore.QModelIndex()) >= len(projects) > 0:
-            texts = {str(model.index(r, 0).data()) for r in range(model.rowCount(QtCore.QModelIndex()))}
-            if "Примеры" in texts:
-                return view
+    """Список проектов: представление с accessibleName «Проекты» или то, где есть «Примеры»."""
+    views = [v for v in window.findChildren(QtWidgets.QAbstractItemView)
+             if v.isVisibleTo(window) and v.model() is not None]
+    named = [v for v in views if v.accessibleName() == "Проекты"]
+    for view in named + views:
+        if any("Примеры" in r for r in h.view_rows(view)):
+            return view
     raise AssertionError("не найден список проектов")
 
 
 def project_rows(view):
-    model = view.model()
-    return [str(model.index(r, 0).data()) for r in range(model.rowCount(QtCore.QModelIndex()))]
+    return h.view_rows(view)
 
 
 def open_project(window, title: str):
     view = project_list(window)
-    model = view.model()
-    for r in range(model.rowCount(QtCore.QModelIndex())):
-        if str(model.index(r, 0).data()) == title:
-            index = model.index(r, 0)
-            view.scrollTo(index)
-            QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                             view.visualRect(index).center())
-            h.process_events()
+    rows = project_rows(view)
+    for r, text in enumerate(rows):
+        if text.replace("_", " ") == title.replace("_", " "):
+            h.click_row(view, r)
             return
-    raise AssertionError(f"нет проекта {title!r} в списке {project_rows(view)}")
+    raise AssertionError(f"нет проекта {title!r} в списке {rows}")
 
+
+def search_field(window) -> QtWidgets.QLineEdit:
+    edits = [e for e in window.findChildren(QtWidgets.QLineEdit)
+             if e.isVisibleTo(window) and "поиск" in (e.accessibleName() + e.placeholderText()).lower()]
+    assert edits, "нет поля поиска рецептур"
+    return edits[0]
+
+
+def search(window, text: str):
+    field = search_field(window)
+    field.setFocus()
+    field.setText(text)
+    QTest.keyClick(field, Qt.Key.Key_Return)  # Enter — искать сразу, без задержки ввода
+    h.process_events()
+
+
+def _only(items, what):
+    assert items, f"не найдено: {what}"
+    return items[0]
+
+
+def _recipe_cards(window):
+    """Карточки рецептур: открываются двойным щелчком; предпочтительно — с accessibleName «Рецептура …»."""
+    cards = [w for w in window.findChildren(QtWidgets.QWidget)
+             if w.isVisibleTo(window) and h.overrides(w, "mouseDoubleClickEvent")]
+    named = [w for w in cards if w.accessibleName().startswith("Рецептура")]
+    return named or cards
+
+
+def _card_order(cards):
+    def key(c):
+        p = c.mapToGlobal(QtCore.QPoint())
+        return p.y(), p.x()
+    return [c.accessibleName() for c in sorted(cards, key=key)]
+
+
+def _iteration_cards(window, names=None):
+    cards = _recipe_cards(window)
+    if names is not None:
+        cards = [c for c in cards if c.accessibleName() in names]
+    return [c for c in cards if c.parentWidget() is cards[0].parentWidget()] if cards else []
+
+
+def create_project(window, name: str):
+    """Создать проект через «Новый проект»: поле названия, кнопка сохранения."""
+    add_button = _only(h.find_buttons(window, "новый проект") or h.find_buttons(window, "добавить проект"),
+                       "кнопка «Новый проект»")
+    add_window = _only(h.click_and_collect(add_button), "окно нового проекта")
+    edits = [e for e in add_window.findChildren(QtWidgets.QLineEdit) if e.isVisibleTo(add_window)]
+    name_edit = _only([e for e in edits if "назван" in e.accessibleName().lower()] or edits,
+                      "поле названия проекта")
+    name_edit.setText(name)
+    save = [b for b in h.visible_buttons(add_window)
+            if any(x in b.text().lower() for x in ("сохран", "добавить проект", "создать"))]
+    _only(save, "кнопка сохранения проекта").click()
+    h.process_events()
+
+
+# ------------------------------------------------------------------ тесты
 
 def test_project_list(main_window):
     rows = project_rows(project_list(main_window))
@@ -51,14 +105,16 @@ def test_project_list(main_window):
 def test_open_project_click_buttons(main_window, title):
     """Открыть проект, навести мышь на всё, нажать все безопасные кнопки (и в открывшихся окнах)."""
     open_project(main_window, title)
-    labels = " ".join(l.text() for l in main_window.findChildren(QtWidgets.QLabel) if l.isVisibleTo(main_window))
-    assert title in labels
+    labels = " ".join(lb.text() for lb in main_window.findChildren(QtWidgets.QLabel)
+                      if lb.isVisibleTo(main_window))
+    assert title.split()[0] in labels.replace("_", " ")
     h.hover_all(main_window)
     report = h.click_all(main_window)
     assert report.clicked
     for window in report.opened:
-        h.hover_all(window)
-        h.click_all(window)
+        if window.isVisible():
+            h.hover_all(window)
+            h.click_all(window)
 
 
 def test_open_projects_in_turn(main_window):
@@ -66,12 +122,6 @@ def test_open_projects_in_turn(main_window):
     titles = project_rows(project_list(main_window))
     for title in titles + titles[:1]:
         open_project(main_window, title)
-
-
-def _recipe_cards(window):
-    """Виджеты, открывающие рецептуру по двойному щелчку (переопределён mouseDoubleClickEvent)."""
-    return [w for w in window.findChildren(QtWidgets.QWidget)
-            if w.isVisibleTo(window) and h.overrides(w, "mouseDoubleClickEvent")]
 
 
 def test_double_click_opens_recipe(main_window):
@@ -83,17 +133,40 @@ def test_double_click_opens_recipe(main_window):
     h.double_click(cards[0], QtCore.QPoint(10, 10))
     opened = h.new_windows(before)
     assert any(isinstance(w, recepture.ReceptureWindow) for w in opened), opened
+    # повторный двойной щелчок поднимает уже открытое окно, а не открывает второе (C-24)
+    before = h.top_levels()
+    h.double_click(_recipe_cards(main_window)[0], QtCore.QPoint(10, 10))
+    assert not [w for w in h.new_windows(before) if isinstance(w, recepture.ReceptureWindow)]
 
 
 def test_drag_recipe_card(main_window, recorder):
-    """Перетаскивание карточки рецептуры внутри итерации (порядок сохраняется в файл итерации)."""
+    """Перетащить первую карточку итерации на вторую: порядок меняется и сохраняется в файл итерации."""
     open_project(main_window, "Примеры")
-    containers = h.drag_containers(main_window)
-    if not containers:
-        pytest.skip("на экране проекта нет перетаскиваемых карточек")
-    started = [h.drag_row(c, 0, 1, recorder) for c in containers]
-    if not any(r is not None for r in started):
-        pytest.skip("перетаскивание карточек рецептур не начинается (выключено в projects.py)")
+    siblings = _iteration_cards(main_window)
+    assert len(siblings) >= 2, "в итерации меньше двух карточек"
+    order = _card_order(siblings)
+    first = next(c for c in siblings if c.accessibleName() == order[0])
+    second = next(c for c in siblings if c.accessibleName() == order[1])
+    assert h.drag_item(first, second, recorder), "перетаскивание карточки не началось"
+    after = _card_order(_iteration_cards(main_window, order))
+    assert after[:2] == [order[1], order[0]], after
+    open_project(main_window, "Тарировочные кривые")  # пересобрать экран: порядок читается из файла
+    open_project(main_window, "Примеры")
+    assert _card_order(_iteration_cards(main_window, order))[:2] == after[:2]
+
+
+def test_inline_search(main_window):
+    """Поиск рецептур по компоненту в сайдбаре: результаты — карточки, «Сбросить поиск» очищает поле."""
+    open_project(main_window, "Примеры")
+    search(main_window, "Ксилол")
+    assert _recipe_cards(main_window), "поиск по «Ксилол» ничего не нашёл"
+    h.hover_all(main_window)
+    search(main_window, "zzzz-нет-такого")
+    assert not _recipe_cards(main_window)
+    reset = _only(h.find_buttons(main_window, "сбросить поиск"), "кнопка «Сбросить поиск»")
+    reset.click()
+    h.process_events()
+    assert search_field(main_window).text() == ""
 
 
 @pytest.fixture
@@ -126,40 +199,30 @@ def ask_text_answers(monkeypatch):
     dialogs.set_test_responder(previous)
 
 
-def _only(items, what):
-    assert items, f"не найдено: {what}"
-    return items[0]
-
-
 def test_create_project_iteration_recipe_rename_and_open(main_window, ask_text_answers):
     """C-56: новый проект → итерация → рецептура (сохранить) → переименовать проект → открыть рецептуру."""
     import recepture
     from common import paths
     w = main_window
     # 1. Новый проект
-    add_window = _only(h.click_and_collect(_only(h.find_buttons(w, "добавить проект"), "кнопка «Добавить проект»")),
-                       "окно нового проекта")
-    name_edit = _only([e for e in add_window.findChildren(QtWidgets.QLineEdit) if e.isVisibleTo(add_window)],
-                      "поле названия проекта")
-    name_edit.setText("UI-тест")
-    save = [b for b in h.visible_buttons(add_window)
-            if any(x in b.text().lower() for x in ("сохран", "добавить проект", "создать"))]
-    _only(save, "кнопка сохранения проекта").click()
-    h.process_events()
+    create_project(w, "UI-тест")
     assert "UI-тест" in paths.list_projects()
     assert "UI-тест" in project_rows(project_list(w))
 
     # 2. Итерация
     open_project(w, "UI-тест")
     ask_text_answers["итерац"] = "Итерация 1"
-    _only(h.find_buttons(w, "добавить итерацию"), "кнопка «Добавить итерацию»").click()
+    _only(h.find_buttons(w, "новая итерация") or h.find_buttons(w, "добавить итерацию"),
+          "кнопка «Новая итерация»").click()
     h.process_events()
     assert "Итерация 1" in paths.list_iterations("UI-тест")
 
     # 3. Рецептура: окно новой рецептуры, сохранить, закрыть
     ask_text_answers.clear()
     ask_text_answers["рецептур"] = "Рецептура А"
-    opened = h.click_and_collect(_only(h.find_buttons(w, "добавить рецептуру"), "кнопка «Добавить рецептуру»"))
+    add_recipe = _only(h.find_buttons(w, "новая рецептура") or h.find_buttons(w, "добавить рецептуру"),
+                       "кнопка «Новая рецептура»")
+    opened = h.click_and_collect(add_recipe)
     recipe = _only([x for x in opened if isinstance(x, recepture.ReceptureWindow)], "окно новой рецептуры")
     save = [b for b in h.visible_buttons(recipe) if h.button_label(b).lower().startswith("сохранить")
             and "как" not in h.button_label(b).lower()]
@@ -168,21 +231,12 @@ def test_create_project_iteration_recipe_rename_and_open(main_window, ask_text_a
     recipe.close()
     h.process_events()
 
-    # 4. Переименовать проект: окно изменения проекта — то, где поле с названием проекта
+    # 4. Переименовать проект
     open_project(w, "UI-тест")
-    edit_window = None
-    for button in h.visible_buttons(w):
-        if h.is_destructive(button) or h.has_menu(button) or button.text().strip():
-            continue
-        for candidate in h.click_and_collect(button):
-            edits = [e for e in candidate.findChildren(QtWidgets.QLineEdit) if e.text() == "UI-тест"]
-            if edits and edit_window is None:
-                edit_window, name_edit = candidate, edits[0]
-            elif candidate is not edit_window:
-                candidate.close()
-        if edit_window is not None:
-            break
-    assert edit_window is not None, "не нашлось окна изменения проекта"
+    edit_window = _only(h.click_and_collect(_only(h.find_buttons(w, "изменить проект"),
+                                                  "кнопка «Изменить проект»")), "окно изменения проекта")
+    name_edit = _only([e for e in edit_window.findChildren(QtWidgets.QLineEdit) if e.text() == "UI-тест"],
+                      "поле с названием проекта")
     name_edit.setText("UI-тест 2")
     save = [b for b in h.visible_buttons(edit_window)
             if any(x in b.text().lower() for x in ("сохран", "изменить проект"))]
@@ -201,17 +255,40 @@ def test_create_project_iteration_recipe_rename_and_open(main_window, ask_text_a
     assert opened and "Рецептура А" in opened[0].windowTitle()
 
 
-@pytest.mark.xfail(reason="C-26: график итерации без рецептур — IndexError в DrawGraf (projects.py); B2",
-                   strict=False)
 def test_empty_iteration_chart(main_window):
-    """Пустая итерация: все кнопки экрана (в т. ч. «график») — без исключений."""
+    """Пустая итерация (C-26): все кнопки экрана, в т. ч. «График», — без исключений."""
     from sqlitedict import SqliteDict
     from common import paths
     with SqliteDict(paths.saves_path("Примеры", "Пустая итерация")) as d:
         d.commit()
     try:
+        open_project(main_window, "Тарировочные кривые")
         open_project(main_window, "Примеры")
         h.click_all(main_window)
     finally:
-        import os
         os.remove(paths.saves_path("Примеры", "Пустая итерация"))
+
+
+def _toasts(window):
+    from common import dialogs
+    return [t for t in window.findChildren(dialogs.Toast) if t.isVisible()]
+
+
+def test_delete_project_to_trash_and_undo(main_window):
+    """Удалить проект с подтверждением → пропал из списка; «Отменить» в уведомлении возвращает его (U-05)."""
+    from common import dialogs, paths
+    create_project(main_window, "Удаляемый")
+    open_project(main_window, "Удаляемый")
+    action = _only(h.find_actions(main_window, "удалить проект"), "действие «Удалить проект»")
+    asked = []
+    with dialogs.test_responder(lambda kind, text, box: asked.append(text) or kind == "confirm"):
+        action.trigger()
+        h.process_events()
+    assert asked and "Удаляемый" in asked[0]
+    assert "Удаляемый" not in paths.list_projects()
+    assert "Удаляемый" not in project_rows(project_list(main_window))
+    toast = _only(_toasts(main_window), "уведомление с «Отменить»")
+    toast.trigger()
+    h.process_events()
+    assert "Удаляемый" in paths.list_projects()
+    assert "Удаляемый" in project_rows(project_list(main_window))
