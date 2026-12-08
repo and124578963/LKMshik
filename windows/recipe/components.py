@@ -11,7 +11,7 @@
 клавиатуры: Alt+↑ / Alt+↓.
 """
 import os
-from typing import List, Optional, Union
+from typing import List, Optional, Tuple, Union
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
@@ -22,6 +22,7 @@ from component_loader import ComponentCatalog, load_component
 from recipe_model import NONE_COMMENT, PARAM_NAMES
 
 ROW_MIME = "application/x-lkmshik-recipe-row"
+DRAG_DISTANCE = 6   # px: строка короткая, системные 10 px ощущаются «залипанием»
 
 # Категория компонента в базе → (иконка строки, название категории)
 CATEGORY_ICONS = {
@@ -250,23 +251,55 @@ class ComponentRow(QtWidgets.QFrame):
         self.toggle_action.setText("Сделать компонентом" if comment else "Сделать комментарием")
         self._update_icon()
 
-    # ------------------------------------------------------------------ перетаскивание
+class RowsContainer(QtWidgets.QWidget):
+    """Контейнер строк: перетаскивание мышью за свободную часть строки (ручку «⋮⋮», номер, значок).
+
+    Поля ввода и кнопки события мыши забирают себе, поэтому перетаскивание начинается только с «пустых»
+    мест строки — событие от них всплывает сюда.
+    """
+
+    def __init__(self, editor: "CompositionEditor"):
+        super().__init__(editor)
+        self.editor = editor
+        self.setAcceptDrops(True)
+        self._press: Optional[Tuple[QtCore.QPoint, "ComponentRow"]] = None
+
+    def row_at(self, pos: QtCore.QPoint) -> Optional["ComponentRow"]:
+        child = self.childAt(pos)
+        while child is not None and child.parentWidget() is not self:
+            child = child.parentWidget()
+        return child if isinstance(child, ComponentRow) else None
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.handle.geometry().contains(event.position().toPoint()):
-            self._drag_start = event.position().toPoint()
-        else:
-            self._drag_start = None
+        row = self.row_at(event.position().toPoint()) if event.button() == Qt.MouseButton.LeftButton else None
+        self._press = (event.position().toPoint(), row) if row is not None else None
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        start = getattr(self, "_drag_start", None)
-        if start is not None and event.buttons() & Qt.MouseButton.LeftButton and \
-                (event.position().toPoint() - start).manhattanLength() >= QtWidgets.QApplication.startDragDistance():
-            self._drag_start = None
-            self.editor.start_drag(self)
-            return
+        if self._press is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            start, row = self._press
+            distance = min(QtWidgets.QApplication.startDragDistance(), DRAG_DISTANCE)
+            if (event.position().toPoint() - start).manhattanLength() >= distance:
+                self._press = None
+                self.editor.start_drag(row)
+                return
         super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press = None
+        super().mouseReleaseEvent(event)
+
+    def dragEnterEvent(self, event):
+        self.editor.drag_enter(event)
+
+    def dragMoveEvent(self, event):
+        self.editor.drag_move(event, event.position().toPoint())
+
+    def dragLeaveEvent(self, event):
+        self.editor.drop_line.hide()
+
+    def dropEvent(self, event):
+        self.editor.drop(event, event.position().toPoint())
 
 
 class CompositionEditor(QtWidgets.QWidget):
@@ -279,8 +312,6 @@ class CompositionEditor(QtWidgets.QWidget):
         super().__init__(parent)
         self.catalog = catalog
         self.names_model = names_model
-        self.setAcceptDrops(True)
-
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -300,7 +331,7 @@ class CompositionEditor(QtWidgets.QWidget):
             h.addWidget(label, stretch)
         layout.addWidget(header)
 
-        self.rows_widget = QtWidgets.QWidget(self)
+        self.rows_widget = RowsContainer(self)
         self.rows_layout = QtWidgets.QVBoxLayout(self.rows_widget)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
         self.rows_layout.setSpacing(2)
@@ -443,47 +474,46 @@ class CompositionEditor(QtWidgets.QWidget):
                 and source.editor is self)
 
     def _drop_index(self, pos: QtCore.QPoint) -> int:
-        y = self.rows_widget.mapFrom(self, pos).y()
+        """Индекс вставки по точке в координатах контейнера строк."""
+        y = pos.y()
         rows = self.rows()
         for i, row in enumerate(rows):
             if y < row.geometry().center().y():
                 return i
         return len(rows)
 
-    def dragEnterEvent(self, event):
+    def drag_enter(self, event):
         if self._accepts(event):
             event.acceptProposedAction()
         else:
             event.ignore()
 
-    def dragMoveEvent(self, event):
+    def drag_move(self, event, pos: QtCore.QPoint):
         if not self._accepts(event):
             event.ignore()
             return
         event.acceptProposedAction()
         rows = self.rows()
-        index = self._drop_index(event.position().toPoint())
+        index = self._drop_index(pos)
         y = rows[index].geometry().top() - 2 if index < len(rows) else rows[-1].geometry().bottom() + 1
         self.drop_line.setGeometry(0, max(0, y), self.rows_widget.width(), 2)
         self.drop_line.show()
         self.drop_line.raise_()
 
-    def dragLeaveEvent(self, event):
-        self.drop_line.hide()
-
-    def dropEvent(self, event):
+    def drop(self, event, pos: QtCore.QPoint):
         self.drop_line.hide()
         if not self._accepts(event):
             event.ignore()
             return
         row = event.source()
         rows = self.rows()
-        index = self._drop_index(event.position().toPoint())
+        index = self._drop_index(pos)
         old = rows.index(row)
         if index > old:
             index -= 1
         event.acceptProposedAction()
-        self.move_row(row, index)
+        if index != old:
+            self.move_row(row, index)
 
 
 # Совместимость с прежними именами из recepture.py

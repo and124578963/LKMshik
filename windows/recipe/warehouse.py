@@ -35,10 +35,22 @@ class WriteOffPlan:
         return not self.errors and not self.shortages and bool(self.changes)
 
 
+def _decode(db: DB, value):
+    """Значение из базы как текст (старые версии DB шифровали значения — тогда есть db._decode)."""
+    decode = getattr(db, "_decode", None)
+    return decode(value) if decode is not None else value
+
+
+def _encode(db: DB, value):
+    encode = getattr(db, "_encode", None)
+    return encode(value) if encode is not None else value
+
+
 def _select(conn, db: DB, table: str, name: str):
+    # То же сравнение, что и при распознавании компонента в окне (component_loader.EXACT_NAME)
     cursor = conn.execute(f"SELECT ID, Name, warehouse FROM {table} WHERE LOWER(DECODE(Name)) = LOWER(?)",
                           (name.strip(),))
-    return [(row[0], db._decode(row[1]), row[2]) for row in cursor.fetchall()]
+    return [(row[0], _decode(db, row[1]), row[2]) for row in cursor.fetchall()]
 
 
 def plan_write_off(lines: Iterable[Tuple[str, str, object]], db: Optional[DB] = None) -> WriteOffPlan:
@@ -67,7 +79,7 @@ def plan_write_off(lines: Iterable[Tuple[str, str, object]], db: Optional[DB] = 
             row_id, real_name, raw = rows[0]
             key = (table, row_id)
             if key not in found:
-                text = db._decode(raw)
+                text = _decode(db, raw)
                 try:
                     stock = parse_number("" if text is None else text) or Decimal(0)
                 except ValueError:
@@ -100,7 +112,7 @@ def apply(plan: WriteOffPlan, db: Optional[DB] = None) -> List[Tuple[str, int, o
     if not plan.ok:
         raise ValueError("Списание невозможно: " + "; ".join(plan.errors + plan.shortages or ["нечего списывать"]))
     db = db or DB()
-    _write(db, [(c.table, c.row_id, db._encode(normalize_number(c.new))) for c in plan.changes])
+    _write(db, [(c.table, c.row_id, _encode(db, normalize_number(c.new))) for c in plan.changes])
     return [(c.table, c.row_id, c.old_raw) for c in plan.changes]
 
 
